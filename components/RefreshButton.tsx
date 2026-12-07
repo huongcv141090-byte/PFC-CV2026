@@ -43,7 +43,32 @@ function fmt(iso: string): string {
   }
 }
 
-export default function RefreshButton({ lastSync }: { lastSync: string | null }) {
+function ageDays(iso: string | null, now: number): number | null {
+  if (!iso) return null;
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return null;
+  return Math.floor((now - t) / 86400000);
+}
+
+export default function RefreshButton({
+  lastSync,
+  lastChecked,
+}: {
+  lastSync: string | null;
+  lastChecked?: string | null;
+}) {
+  // Tinh tuoi du lieu o client sau khi mount (tranh lech hydration + so lieu build-time cu)
+  const [nowMs, setNowMs] = useState<number | null>(null);
+  useEffect(() => {
+    setNowMs(Date.now());
+  }, []);
+  const syncAge = nowMs !== null ? ageDays(lastSync, nowMs) : null;
+  const checkedAge = nowMs !== null ? ageDays(lastChecked ?? null, nowMs) : null;
+  // Pipeline co the da dung: chua kiem tra Drive qua 7 ngay (hoac chua tung co heartbeat
+  // va du lieu moi nhat da qua 7 ngay)
+  const pipelineStale =
+    nowMs !== null &&
+    ((checkedAge !== null && checkedAge > 7) || (checkedAge === null && syncAge !== null && syncAge > 7));
   const [phase, setPhase] = useState<Phase>("idle");
   const [steps, setSteps] = useState<StepInfo[]>([]);
   const [note, setNote] = useState("");
@@ -172,7 +197,14 @@ export default function RefreshButton({ lastSync }: { lastSync: string | null })
         </button>
         {lastSync && phase === "idle" && (
           <span className="text-xs text-slate-400 dark:text-slate-500">
-            Dữ liệu tự động đồng bộ từ Drive: {fmt(lastSync)}
+            Dữ liệu mới gần nhất từ Drive: {fmt(lastSync)}
+            {syncAge !== null && syncAge >= 1 ? ` (${syncAge} ngày trước)` : ""}
+            {lastChecked ? ` · Kiểm tra Drive gần nhất: ${fmt(lastChecked)}` : ""}
+          </span>
+        )}
+        {pipelineStale && phase === "idle" && (
+          <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
+            ⚠️ Chưa thấy pipeline kiểm tra Drive trong hơn 7 ngày — bấm “Quét dữ liệu mới” để kiểm tra ngay; nếu vẫn không chạy, lịch tự động có thể đã bị tắt.
           </span>
         )}
         {(phase === "working" || phase === "done") && note && (

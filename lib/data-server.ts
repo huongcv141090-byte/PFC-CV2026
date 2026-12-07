@@ -77,16 +77,56 @@ export async function getFileNames(): Promise<Record<string, string>> {
 }
 
 export interface SyncInfo {
+  // Lan gan nhat co DU LIEU MOI duoc dong bo (chi doi khi co file moi)
   last_sync: string;
+  // Lan gan nhat pipeline KIEM TRA Drive thanh cong (lay tu GitHub Actions API).
+  // Phan biet "khong co file moi" (healthy) voi "pipeline da chet" (last_checked cu).
+  last_checked?: string;
   source: string;
 }
 
-export async function getSyncInfo(): Promise<SyncInfo | null> {
+// Lan chay thanh cong gan nhat cua workflow drive-refresh (GitHub Actions API, repo public).
+// Bang chung pipeline con song va da kiem tra Drive — lay thang tu lich su chay that,
+// khong can workflow tu ghi heartbeat dinh ky.
+async function fetchLastCheckedFromActions(): Promise<string | null> {
   try {
-    return JSON.parse(await fs.readFile(dataPath("sync.json"), "utf-8"));
+    const res = await fetch(
+      "https://api.github.com/repos/huongcv141090-byte/PFC-CV2026/actions/workflows/drive-refresh.yml/runs?per_page=10",
+      {
+        headers: {
+          Accept: "application/vnd.github+json",
+          "User-Agent": "pfc-cv2026-web",
+        },
+        signal: AbortSignal.timeout(5000),
+        next: { revalidate: 1800 },
+      }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const runs: Array<{
+      status: string;
+      conclusion: string | null;
+      updated_at: string;
+    }> = data?.workflow_runs ?? [];
+    const ok = runs.find(
+      (r) => r.status === "completed" && r.conclusion === "success"
+    );
+    return ok?.updated_at ?? null;
   } catch {
     return null;
   }
+}
+
+export async function getSyncInfo(): Promise<SyncInfo | null> {
+  let sync: SyncInfo;
+  try {
+    sync = JSON.parse(await fs.readFile(dataPath("sync.json"), "utf-8"));
+  } catch {
+    return null;
+  }
+  const apiChecked = await fetchLastCheckedFromActions();
+  if (apiChecked) sync.last_checked = apiChecked;
+  return sync;
 }
 
 export interface KaizenBreakdownRow {

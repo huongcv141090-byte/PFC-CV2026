@@ -4,6 +4,9 @@ import { imgUrl, hinhTheList } from "@/lib/data";
 import RefreshButton from "@/components/RefreshButton";
 import LeadershipDashboard from "@/components/LeadershipDashboard";
 
+// ISR 30 phut: moc "kiem tra Drive gan nhat" (tu GitHub Actions API) luon tuoi
+export const revalidate = 1800;
+
 function StatCard({
   label,
   value,
@@ -44,7 +47,7 @@ export default async function Home() {
           diện duy nhất.
         </p>
         <div className="mt-4">
-          <RefreshButton lastSync={sync?.last_sync ?? null} />
+          <RefreshButton lastSync={sync?.last_sync ?? null} lastChecked={sync?.last_checked ?? null} />
         </div>
       </section>
 
