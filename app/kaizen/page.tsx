@@ -11,7 +11,7 @@ const LAYERS = [
   {
     icon: "🔢",
     name: "Feature",
-    desc: "Vector đặc trưng mỗi công đoạn: thời gian trung bình, biến động, thủ công, số người",
+    desc: "Vector đặc trưng mỗi dòng công đoạn × STT × mã hàng: thời gian hiện tại (file mới nhất), xu hướng, thủ công, số người",
   },
   {
     icon: "🧠",
@@ -74,7 +74,7 @@ export default async function KaizenPage() {
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             {[
-              { label: "Công đoạn phân tích", value: String(kz.stats.n_cong_doan) },
+              { label: "Dòng công đoạn × STT × mã hàng", value: String(kz.stats.n_cong_doan) },
               { label: "Thủ công (chưa có máy)", value: String(kz.stats.n_manual) },
               { label: "Đề xuất kaizen", value: String(kz.stats.n_recommendations) },
               {
@@ -101,10 +101,12 @@ export default async function KaizenPage() {
           </div>
           <KaizenClient recs={kz.recommendations} />
           <p className="text-[11px] text-slate-400 dark:text-slate-500">
-            Cách đọc: mỗi đề xuất tách rõ 3 chiều — nhãn hàng, mã hàng, màu sắc —
-            cùng số lượt ghi nhận thực tế (không gộp). Điểm ưu tiên = thời gian
-            trung bình × số mã hàng × (1 + biến động); đề xuất giảm lao động nhân
-            thêm với bình quân người/lượt. Di chuột lên thanh điểm để xem công thức.
+            Cách đọc: đơn vị phân tích là từng dòng công đoạn × STT × mã hàng
+            (cùng một tên ở nhiều STT là nhiều thao tác con khác nhau, không gộp).
+            Chỉ số hiện tại lấy từ file định mức mới nhất của từng mã; các dòng
+            thiếu căn cứ số hoặc cơ số tính theo mẻ không khớp bị loại khỏi xếp
+            hạng. Điểm số từ định mức trong file, chưa đo thực tế tại xưởng —
+            di chuột lên thanh điểm để xem công thức.
           </p>
         </>
       )}

@@ -1,14 +1,28 @@
 #!/usr/bin/env python3
-"""Kaizen Neural Engine — hoc pattern tu du lieu cong doan de de xuat toi uu.
+"""Kaizen Neural Engine v2 — hoc pattern tu du lieu cong doan de de xuat toi uu.
 
-Kien truc lay cam hung tu mang no-ron (tai lieu MRBIT_NEURAL_CODING_01):
-  INPUT LAYER   : stages.json + index.json (dinh muc thoi gian, dung cu, thiet bi)
-  FEATURE LAYER : vector dac trung moi cong doan (thoi gian, bien dong, thu cong, nguoi)
-  PATTERN LAYER : hoc equipment KB tu du lieu + do tuong dong ngu nghia ten cong doan
-  OUTPUT LAYER  : de xuat kaizen co cham diem impact, kem bang chung
+v2 (2026-12-07, stat-honesty fix sau audit thu cong):
+  - Don vi phan tich = (nhan hang, cong doan, STT, ma hang), KHONG gop theo
+    ten don thuan: cung mot ten (vd "Can luyen kin") xuat hien o nhieu dong
+    STT khac nhau = nhieu thao tac con khac nhau; gop theo ten tao bien dong
+    gia (1934% o v1 la chenh lech giua cac dong STT, khong phai mot thao tac).
+  - Chi so "hien tai" lay tu file dinh muc MOI NHAT cua tung ma hang
+    (file id co tien to ngay YYMMDD); cac ban cu chi dung de tinh xu huong.
+  - Guard du lieu thieu can cu: sub-feat co <2 gia tri thoi gian so, hoac
+    ghi_chu cho thay co so tinh theo me ("giay/khuon/100 doi") ma thoi gian
+    khong khop -> khong xep hang, chi dem vao stats. (v1 da xep "Rua khung
+    + chui dau" 49,8 phut/lan tu DUY NHAT mot o so 2988,19 giay trong khi
+    31/32 luot con lai khong co so va ghi_chu ghi 200 giay/khuon/100 doi.)
+  - Phat hien "da cai tien": cung (cong doan, STT, ma hang) nhung ten doi o
+    file moi hon voi thoi gian thap hon (vd "May chot day quai" 200s ->
+    "May chot day quai,cat chi" 100s, ghi_chu "chuyen 1k sang lap trinh")
+    -> ghi nhan cai tien, khong danh dau bat thuong nua.
+  - Evidence Giam lao dong kem benchmark lien nhan (cong doan tuong tu o
+    nhan khac co thoi gian thap hon) de doi chieu pham vi thao tac.
 
-Triet ly (theo tai lieu LLM/AI Agent): phep tinh giao cho chuong trinh;
-khong tu nhan "AI du doan" khi chua co mo hinh huan luyen that.
+Triet ly: phep tinh giao cho chuong trinh; khong tu nhan "AI du doan"
+khi chua co mo hinh huan luyen that. Diem so rut tu dinh muc trong file,
+chua phai do thuc te tai xuong.
 """
 import json
 import os
@@ -62,17 +76,24 @@ def fmt_sec(s: float) -> str:
     return f"{s:.1f} giây".replace(".", ",")
 
 
-# Viet hoa viet tat thiet bi trong du lieu goc (cot MAY MOC-T BI)
-# (tra cuu khong phan biet hoa/thuong; "vắt sổ" o cot thiet_bi va "Máy vắt sổ"
-#  o cot dung_cu la cung mot may -> chuan hoa ve mot ten duy nhat)
+def fmt_num(x: float, digits=1) -> str:
+    return f"{x:.{digits}f}".replace(".", ",")
+
+
+def file_date(file_id: str) -> int:
+    """Tien to ngay YYMMDD trong file id (vd 260926-...) -> so de so sanh."""
+    base = file_id.split("/")[-1]
+    m = re.match(r"^(\d{6})-", base)
+    return int(m.group(1)) if m else 0
+
+
 EQUIP_ABBR = {
     "tc": "Thủ công",
     "1k": "Máy may 1 kim",
     "vắt sổ": "Máy vắt sổ",
-    "lập trình": "Máy may lập trình",  # may may lap trinh (pattern sewing machine)
+    "lập trình": "Máy may lập trình",
 }
-
-NO_EQUIP = {"Thủ công"}  # "thu cong" = khong co may, khong tinh la thiet bi
+NO_EQUIP = {"Thủ công"}
 
 
 def expand_equip(name: str) -> str:
@@ -80,7 +101,21 @@ def expand_equip(name: str) -> str:
     return EQUIP_ABBR.get(n.lower(), n)
 
 
-MANUAL_HINTS = ["mài tay", "thủ công", "chỉnh sửa", "vệ sinh"]
+def entry_equip(f) -> set:
+    equip = set()
+    dc = f.get("dung_cu")
+    if isinstance(dc, list):
+        equip.update(expand_equip(t) for t in dc if str(t).strip())
+    elif isinstance(dc, str) and dc.strip():
+        equip.add(expand_equip(dc))
+    tb = f.get("thiet_bi")
+    if tb and str(tb).strip():
+        equip.add(expand_equip(tb))
+    equip.discard("Thủ công")
+    return equip
+
+
+BATCH_BASIS_HINTS = ["giây/khuôn", "giay/khuon", "/100 đôi", "/100 doi"]
 
 
 def main():
@@ -91,233 +126,294 @@ def main():
         for f in b["files"]:
             file_ht[f"{b['id']}/{f['id']}"] = (f.get("hinh_the") or "", f.get("colors") or [])
 
-    # ---------- FEATURE LAYER ----------
-    feats = []  # one per (brand, cong_doan)
+    # ---------- FEATURE LAYER v2 ----------
+    # sub-feat: (brand, stage, ten, stt, ma_hang)
+    subs = {}
+    skipped_basis = 0
     for bid, b in stages["brands"].items():
         for st in b["stages"].values():
             for cd in st["cong_doan"]:
-                times = [num(f.get("thoi_gian_s")) for f in cd["files"]]
-                times = [t for t in times if t > 0]
-                if not times:
-                    continue
-                equip = set()
-                workers = 0.0
-                entries = []  # chi tiet tung luot ghi nhan: file/mahang/mau
                 for f in cd["files"]:
-                    dc = f.get("dung_cu")
-                    if isinstance(dc, list):
-                        equip.update(expand_equip(t) for t in dc if str(t).strip())
-                    elif isinstance(dc, str) and dc.strip():
-                        equip.add(expand_equip(dc))
-                    tb = f.get("thiet_bi")
-                    if tb and str(tb).strip():
-                        equip.add(expand_equip(tb))
-                    w = num(f.get("nguoi"))
-                    workers += w
-                    t = num(f.get("thoi_gian_s"))
                     ht, cl = file_ht.get(f.get("file", ""), ("", []))
-                    entries.append({
-                        "file": f.get("file", ""),
-                        "ma_hang": ht or "—",
-                        "colors": cl,
-                        "t": t,
-                        "nguoi": w,
+                    ma = ht or "—"
+                    key = (bid, st["stage"], cd["ten"], f.get("stt"), ma)
+                    sub = subs.setdefault(key, {
+                        "brand_id": bid, "brand": b["name"],
+                        "stage": st["stage"], "ten": cd["ten"],
+                        "stt": f.get("stt"), "ma_hang": ma,
+                        "toks": tokens(cd["ten"]),
+                        "entries": [],
                     })
-                equip.discard("Thủ công")  # thu cong = khong co may
-                avg = sum(times) / len(times)
-                mx, mn = max(times), min(times)
-                ma_hang_list = sorted({e["ma_hang"] for e in entries})
-                color_list = sorted({c for e in entries for c in e["colors"]})
-                feats.append({
-                    "brand_id": bid, "brand": b["name"], "stage": st["stage"],
-                    "ten": cd["ten"], "id": cd.get("id", ""),
-                    "toks": tokens(cd["ten"]),
-                    "avg": avg, "mx": mx, "mn": mn,
-                    "var": (mx - mn) / avg if avg else 0,
-                    "n": len(times),
-                    "n_ghi_nhan": len(entries),
-                    "ma_hang": ma_hang_list,
-                    "colors": color_list,
-                    "entries": entries,
-                    "equip": sorted(equip),
-                    "workers": workers,
-                    "manual_hint": any(h in norm(cd["ten"]) for h in [norm(x) for x in MANUAL_HINTS]),
-                })
+                    sub["entries"].append({
+                        "file": f.get("file", ""),
+                        "date": file_date(f.get("file", "")),
+                        "sheet": f.get("sheet", ""),
+                        "colors": cl,
+                        "t": num(f.get("thoi_gian_s")),
+                        "nguoi": num(f.get("nguoi")),
+                        "ghi_chu": str(f.get("ghi_chu") or ""),
+                        "equip": entry_equip(f),
+                    })
 
-    # ---------- PATTERN LAYER: equipment knowledge base ----------
-    # hoc tu du lieu: token -> thiet bi da dung cho cong doan tuong tu
-    kb = defaultdict(set)
-    for f in feats:
-        if not f["equip"]:
+    feats = []
+    skipped_insufficient = 0
+    for sub in subs.values():
+        entries = sub["entries"]
+        numeric = [e for e in entries if e["t"] > 0]
+        if len(numeric) < 2:
+            skipped_insufficient += 1
             continue
-        for t in f["toks"]:
-            kb[t].update(f["equip"])
-    kb = {k: sorted(v) for k, v in kb.items() if len(v) <= 6}
+        max_date = max(e["date"] for e in numeric)
+        latest = [e for e in numeric if e["date"] == max_date]
+        # co so tinh theo me (batch) nhung thoi gian khong khop -> khong xep hang
+        if any(h in norm(e["ghi_chu"]) or h in e["ghi_chu"].lower()
+               for e in latest for h in BATCH_BASIS_HINTS):
+            skipped_basis += 1
+            continue
+        min_date = min(e["date"] for e in numeric)
+        first = [e for e in numeric if e["date"] == min_date]
+        t_cur = sum(e["t"] for e in latest) / len(latest)
+        t_first = sum(e["t"] for e in first) / len(first)
+        nguoi_cur = max((e["nguoi"] for e in latest), default=0.0)
+        equip = set()
+        for e in latest:
+            equip.update(e["equip"])
+        colors = sorted({c for e in entries for c in e["colors"]})
+        ghi_chu_latest = sorted({e["ghi_chu"] for e in latest if e["ghi_chu"]})
+        feats.append({
+            **{k: sub[k] for k in ("brand_id", "brand", "stage", "ten", "stt", "ma_hang", "toks")},
+            "t_cur": t_cur, "t_first": t_first,
+            "first_date": min_date, "latest_date": max_date,
+            "nguoi_cur": nguoi_cur,
+            "equip": sorted(equip),
+            "colors": colors,
+            "n_numeric": len(numeric),
+            "n_entries": len(entries),
+            "latest_entries": latest,
+            "all_entries": entries,
+            "ghi_chu": ghi_chu_latest,
+        })
 
+    # nhom cung (brand, stage, ten, stt) qua cac ma hang
+    by_op = defaultdict(list)
+    for f in feats:
+        by_op[(f["brand_id"], f["stage"], norm(f["ten"]), f["stt"])].append(f)
+    for f in feats:
+        grp = by_op[(f["brand_id"], f["stage"], norm(f["ten"]), f["stt"])]
+        f["n_ma_op"] = len({g["ma_hang"] for g in grp})
+        f["op_group"] = grp
+
+    # ---------- PATTERN LAYER ----------
     equipped = [f for f in feats if f["equip"]]
 
-    def similar_equipped(f, top=3):
+    def similar(f, pool, top=5, min_j=0.4, same_brand=None):
         scored = []
-        for g in equipped:
-            if g["brand_id"] == f["brand_id"] and g["ten"] == f["ten"]:
+        for g in pool:
+            if g is f:
+                continue
+            if same_brand is True and g["brand_id"] != f["brand_id"]:
+                continue
+            if same_brand is False and g["brand_id"] == f["brand_id"]:
                 continue
             s = jaccard(f["toks"], g["toks"])
-            if s >= 0.25:
+            if s >= min_j:
                 scored.append((s, g))
         scored.sort(key=lambda x: -x[0])
         return scored[:top]
 
-    # ---------- OUTPUT LAYER: recommendations ----------
+    # ---------- OUTPUT LAYER ----------
     recs = []
     rid = 0
 
-    def dim_text(f) -> str:
-        """Dien giai tuong minh 3 chieu: luot ghi nhan / ma hang / mau sac."""
-        n_mh = len(f["ma_hang"])
-        n_cl = len(f["colors"])
-        mh = ", ".join(f["ma_hang"][:3]) + ("…" if n_mh > 3 else "")
-        return (f"{f['n_ghi_nhan']} lượt ghi nhận · {n_mh} mã hàng ({mh}) · "
-                f"{n_cl} màu sắc")
-
     def breakdown(f):
         rows = []
-        for e in sorted(f["entries"], key=lambda x: x["file"]):
+        for e in sorted(f["latest_entries"], key=lambda x: x["file"]):
             rows.append({
-                "file": e["file"],
-                "ma_hang": e["ma_hang"],
+                "file": e["file"], "ma_hang": f["ma_hang"],
                 "colors": e["colors"],
-                "thoi_gian": fmt_sec(e["t"]) if e["t"] > 0 else "—",
-                "nguoi": f"{e['nguoi']:.1f}".replace(".", ","),
+                "thoi_gian": fmt_sec(e["t"]),
+                "nguoi": fmt_num(e["nguoi"]),
             })
         return rows[:40]
 
     def add(rtype, type_vi, f, score, score_note, suggestion, evidence,
-            ref_equip=None):
+            ref_equip=None, ma_list=None, color_list=None, bd=None):
         nonlocal rid
         rid += 1
         recs.append({
-            "id": f"kz-{rid:04d}",
-            "type": rtype, "type_vi": type_vi,
+            "id": f"kz-{rid:04d}", "type": rtype, "type_vi": type_vi,
             "cong_doan": f["ten"], "brand": f["brand"], "stage": f["stage"],
-            "score": round(score, 1),
-            "score_note": score_note,
-            "suggestion": suggestion,
-            "evidence": evidence,
+            "stt": f.get("stt"), "ma_hang_chinh": f.get("ma_hang"),
+            "score": round(score, 1), "score_note": score_note,
+            "suggestion": suggestion, "evidence": evidence,
             "ref_equipment": ref_equip or [],
-            "n_ghi_nhan": f["n_ghi_nhan"],
-            "ma_hang": f["ma_hang"],
-            "colors": f["colors"],
-            "breakdown": breakdown(f),
+            "n_ghi_nhan": f["n_entries"],
+            "ma_hang": ma_list or [f["ma_hang"]],
+            "colors": color_list or f["colors"],
+            "breakdown": bd or breakdown(f),
         })
 
-    # Diem uu tien (minh bach): thoi gian trung binh x so ma hang x bien dong.
-    # Giam lao dong nhan them voi binh quan nguoi/luot.
-    def score_thay(f):
-        return f["avg"] * len(f["ma_hang"]) * (1 + f["var"])
+    def trend_text(f):
+        if f["first_date"] != f["latest_date"] and abs(f["t_first"] - f["t_cur"]) > 0.01:
+            return (f" · xu hướng định mức: {fmt_sec(f['t_first'])} "
+                    f"({f['first_date']}) → {fmt_sec(f['t_cur'])} ({f['latest_date']})")
+        return ""
 
-    SCORE_NOTE_THAY = ("Điểm ưu tiên = thời gian trung bình × số mã hàng "
-                       "× (1 + biến động)")
-    SCORE_NOTE_NGUOI = ("Điểm ưu tiên = bình quân người/lượt × thời gian trung bình "
-                        "× số mã hàng")
+    def op_dim_text(f):
+        grp = f["op_group"]
+        mas = sorted({g["ma_hang"] for g in grp})
+        cols = sorted({c for g in grp for c in g["colors"]})
+        return (f"{len(mas)} mã hàng ({', '.join(mas[:3])}{'…' if len(mas) > 3 else ''}) · "
+                f"{len(cols)} màu sắc · định mức hiện tại theo file mới nhất")
 
-    # 1. Thay thu cong bang may: manual + ton thoi gian + co cong doan tuong tu da dung may
+    SCORE_NOTE_V2 = ("Điểm ưu tiên = thời gian hiện tại (file mới nhất) × số mã hàng "
+                     "cùng công đoạn/STT; số người là định mức trong file, chưa đo tại xưởng")
+
+    # 0. Da cai tien: cung (brand, stage, stt, ma_hang), ten doi o file moi hon, nhanh hon
+    improved_keys = set()
+    by_slot = defaultdict(list)
     for f in feats:
-        if f["equip"]:
+        by_slot[(f["brand_id"], f["stage"], f["stt"], f["ma_hang"])].append(f)
+    for slot, grp in by_slot.items():
+        if len(grp) < 2:
             continue
-        sims = similar_equipped(f)
+        grp_sorted = sorted(grp, key=lambda x: x["latest_date"])
+        newest = grp_sorted[-1]
+        for old in grp_sorted[:-1]:
+            if norm(old["ten"]) == norm(newest["ten"]):
+                continue
+            # Ten phai tuong tu (cung thao tac doi ten/mo rong pham vi);
+            # tranh nham lan khi ban SS27 danh so lai STT khien o STT chua thao tac khac han.
+            if jaccard(old["toks"], newest["toks"]) < 0.6:
+                continue
+            if newest["latest_date"] > old["latest_date"] and newest["t_cur"] < old["t_cur"]:
+                improved_keys.add(id(old))
+                note = "; ".join(newest["ghi_chu"])
+                add("DA_CAI_TIEN", "Đã cải tiến trong định mức", newest,
+                    (old["t_cur"] - newest["t_cur"]) * newest["n_ma_op"],
+                    SCORE_NOTE_V2,
+                    "Ghi nhận cải tiến đã vào định mức — kiểm tra thực tế tại chuyền có khớp không",
+                    f"Mã {newest['ma_hang']} · STT {newest['stt']}: “{old['ten']}” "
+                    f"{fmt_sec(old['t_cur'])} (file tới {old['latest_date']}) → "
+                    f"“{newest['ten']}” {fmt_sec(newest['t_cur'])} (file {newest['latest_date']})"
+                    + (f" · ghi chú: {note}" if note else ""))
+
+    # 1. Giam lao dong: theo dinh muc hien tai, kem benchmark lien nhan
+    for f in sorted(feats, key=lambda x: -(x["nguoi_cur"] * x["t_cur"]))[:12]:
+        if f["nguoi_cur"] < 2 or id(f) in improved_keys:
+            continue
+        score = f["nguoi_cur"] * f["t_cur"] * f["n_ma_op"]
+        ev = (f"{op_dim_text(f)} · mã {f['ma_hang']} (STT {f['stt']}): "
+              f"{fmt_sec(f['t_cur'])}/lần · {fmt_num(f['nguoi_cur'])} người/lượt (định mức)"
+              + trend_text(f))
+        bench = similar(f, feats, top=3, min_j=0.5, same_brand=False)
+        bench = [(s, g) for s, g in bench if g["t_cur"] < f["t_cur"]]
+        if bench:
+            _, g = bench[0]
+            ratio = f["t_cur"] / g["t_cur"] if g["t_cur"] else 0
+            ev += (f" · đối chiếu: {g['brand']} làm “{g['ten'][:40]}” trong "
+                   f"{fmt_sec(g['t_cur'])}/lần (chênh {fmt_num(ratio)}×) — "
+                   f"cần xác nhận phạm vi thao tác có tương đương không")
+        add("GIAM_NGUOI", "Giảm lao động", f, score, SCORE_NOTE_V2,
+            "Bóc phạm vi thao tác thực tế, đối chiếu chuyền/mã làm nhanh hơn, rồi mới tính đồ gá hoặc bán tự động",
+            ev)
+
+    # 2. Thay thu cong bang may
+    for f in feats:
+        if f["equip"] or id(f) in improved_keys:
+            continue
+        sims = similar(f, equipped, top=3, min_j=0.25)
         if not sims:
             continue
         best_eq = sorted({e for _, g in sims for e in g["equip"]})[:3]
         if not best_eq:
-            continue  # khong tim duoc thiet bi cu the de de xuat
-        score = score_thay(f)
-        ev = (f"{dim_text(f)} · trung bình {fmt_sec(f['avg'])}/lần · làm thủ công. "
-              f"Công đoạn tương tự đã dùng máy: " +
-              "; ".join(f"“{g['ten'][:40]}” ({g['brand']})" for _, g in sims[:2]))
-        add("THAY_THU_CONG", "Thay thủ công bằng máy", f, score,
-            SCORE_NOTE_THAY,
+            continue
+        score = f["t_cur"] * f["n_ma_op"]
+        ev = (f"{op_dim_text(f)} · mã {f['ma_hang']} (STT {f['stt']}): "
+              f"{fmt_sec(f['t_cur'])}/lần · làm thủ công. Công đoạn tương tự đã dùng máy: "
+              + "; ".join(f"“{g['ten'][:40]}” ({g['brand']})" for _, g in sims[:2])
+              + trend_text(f))
+        add("THAY_THU_CONG", "Thay thủ công bằng máy", f, score, SCORE_NOTE_V2,
             f"Trang bị {', '.join(best_eq)} cho công đoạn này", ev, best_eq)
 
-    # 2. Chuan hoa dung cu: cung cong doan dung nhieu loai dung cu khac nhau
+    # 3. Cung ten nhieu dong STT/ma hang chenh nhau -> xac nhan pham vi truoc khi chuan hoa
     by_name = defaultdict(list)
     for f in feats:
-        by_name[norm(f["ten"])].append(f)
-    for name, group in by_name.items():
-        all_eq = set()
-        for g in group:
-            all_eq.update(g["equip"])
-        if len(all_eq) >= 3 and len(group) >= 2:
-            cnt = defaultdict(int)
-            for g in group:
-                for e in g["equip"]:
-                    cnt[e] += 1
-            top_eq = max(cnt, key=cnt.get)
-            f0 = max(group, key=lambda x: x["avg"])
-            score = f0["avg"] * len(f0["ma_hang"]) * 0.5
-            add("CHUAN_HOA_DUNG_CU", "Chuẩn hóa dụng cụ", f0, score,
-                SCORE_NOTE_THAY,
-                f"Chuẩn hóa về “{top_eq}” cho mọi mã hàng",
-                f"{dim_text(f0)} · “{f0['ten'][:40]}” đang dùng {len(all_eq)} loại dụng cụ khác nhau: " +
-                ", ".join(sorted(all_eq)[:5]), [top_eq])
+        by_name[(f["brand_id"], f["stage"], norm(f["ten"]))].append(f)
+    for key, grp in by_name.items():
+        vals = sorted({round(g["t_cur"], 3) for g in grp})
+        if len(grp) < 2 or len(vals) < 2:
+            continue
+        mx, mn = max(vals), min(vals)
+        if mn <= 0 or mx / mn < 2 or mx < 10:
+            continue
+        f0 = max(grp, key=lambda x: x["t_cur"])
+        detail = "; ".join(
+            f"STT {g['stt']} · {g['ma_hang']}: {fmt_sec(g['t_cur'])}"
+            for g in sorted(grp, key=lambda x: -x["t_cur"])[:6])
+        score = mx * len({g["ma_hang"] for g in grp}) * 0.5
+        add("CHUAN_HOA_THOI_GIAN", "Chuẩn hóa thời gian", f0, score, SCORE_NOTE_V2,
+            "Cùng tên chưa chắc cùng thao tác: xác nhận phạm vi từng dòng STT/mã hàng, dòng nào thật sự cùng thao tác mới chuẩn hóa định mức",
+            f"“{f0['ten']}” ({f0['brand']}) gồm {len(grp)} dòng STT/mã hàng khác nhau, "
+            f"định mức hiện tại chênh {fmt_num(mx/mn)}× ({fmt_sec(mn)} – {fmt_sec(mx)}): {detail}",
+            ma_list=sorted({g["ma_hang"] for g in grp}),
+            color_list=sorted({c for g in grp for c in g["colors"]}))
 
-    # 3. Giam nguoi: nhieu lao dong
-    for f in sorted(feats, key=lambda x: -x["workers"])[:12]:
-        if f["workers"] >= 3:
-            avg_w = f["workers"] / f["n_ghi_nhan"]
-            score = avg_w * f["avg"] * len(f["ma_hang"])
-            avg_w_txt = f"{avg_w:.1f}".replace(".", ",")
-            tot_w_txt = f"{f['workers']:.1f}".replace(".", ",")
-            add("GIAM_NGUOI", "Giảm lao động", f, score,
-                SCORE_NOTE_NGUOI,
-                "Xem xét đồ gá định vị hoặc bán tự động để giảm người thao tác",
-                f"{dim_text(f)} · bình quân {avg_w_txt} người/lượt "
-                f"(tổng {tot_w_txt} người) · trung bình {fmt_sec(f['avg'])}/lần")
-
-    # 4. Chuan hoa thoi gian: bien dong lon
-    for f in sorted([x for x in feats if x["n"] >= 3], key=lambda x: -x["var"])[:10]:
-        if f["var"] > 0.5:
-            score = f["var"] * f["avg"] * len(f["ma_hang"])
-            var_txt = f"{f['var']*100:.0f}".replace(".", ",")
-            add("CHUAN_HOA_THOI_GIAN", "Chuẩn hóa thời gian", f, score,
-                SCORE_NOTE_THAY,
-                "Rà soát thao tác giữa các mã hàng, chuẩn hóa định mức",
-                f"{dim_text(f)} · chênh lệch {var_txt}% giữa các lượt ghi nhận " +
-                f"({fmt_sec(f['mn'])} – {fmt_sec(f['mx'])})")
-
-    # 5. Bat thuong: thoi gian cao bat thuong so voi nhom tuong tu
+    # 4. Bat thuong: nhanh/cham bat thuong so voi nhom tuong tu (da loai truong hop da cai tien)
     for f in feats:
-        sims = [g for _, g in similar_equipped(f, top=10)]
+        if id(f) in improved_keys or f["t_cur"] < 30:
+            continue
+        sims = [g for _, g in similar(f, feats, top=10, min_j=0.4, same_brand=True)]
+        sims = [g for g in sims if not (norm(g["ten"]) == norm(f["ten"]) and g["stt"] == f["stt"])]
         if len(sims) >= 3:
-            med = sorted(g["avg"] for g in sims)[len(sims) // 2]
-            if med > 0 and f["avg"] > 2.5 * med:
-                score = f["avg"] * len(f["ma_hang"]) * 0.6
-                gap_txt = f"{f['avg']/med:.1f}".replace(".", ",")
-                add("BAT_THUONG", "Bất thường cần audit", f, score,
-                    SCORE_NOTE_THAY,
-                    "Audit trực tiếp thao tác — thời gian vượt xa các công đoạn tương tự",
-                    f"{dim_text(f)} · {fmt_sec(f['avg'])}/lần, "
-                    f"gấp {gap_txt} lần trung vị nhóm tương tự")
+            med = sorted(g["t_cur"] for g in sims)[len(sims) // 2]
+            if med > 0 and f["t_cur"] > 2.5 * med:
+                ev = (f"{op_dim_text(f)} · mã {f['ma_hang']} (STT {f['stt']}): "
+                      f"{fmt_sec(f['t_cur'])}/lần, gấp {fmt_num(f['t_cur']/med)} lần trung vị nhóm tương tự"
+                      + trend_text(f))
+                sugg = "Audit trực tiếp thao tác — thời gian vượt xa các công đoạn tương tự"
+                cross = [g for _, g in similar(f, feats, top=3, min_j=0.6, same_brand=False)]
+                if cross:
+                    g0 = min(cross, key=lambda g: g["t_cur"])
+                    if g0["t_cur"] > 0 and f["t_cur"] / g0["t_cur"] >= 10:
+                        ev += (f" · nhãn {g0['brand']} ghi {fmt_sec(g0['t_cur'])}/lần cho công đoạn cùng tên "
+                               f"(chênh {fmt_num(f['t_cur']/g0['t_cur'])}×)")
+                        sugg = ("Nghi khác cơ số tính (theo bàn/mẻ so với theo đôi): "
+                                "xác nhận cơ số trong file định mức trước khi audit thao tác")
+                add("BAT_THUONG", "Bất thường cần audit", f,
+                    f["t_cur"] * f["n_ma_op"] * 0.6, SCORE_NOTE_V2, sugg, ev)
 
+    # Gop de xuat trung (cung loai + cong doan + STT, khac ma hang): giu ban diem cao nhat,
+    # evidence cua ban giu lai da liet ke cac ma hang trong nhom.
+    deduped = {}
+    for r in recs:
+        k = (r["type"], r["brand"], r["stage"], norm(r["cong_doan"]), r.get("stt"))
+        if k not in deduped or r["score"] > deduped[k]["score"]:
+            deduped[k] = r
+    recs = list(deduped.values())
     recs.sort(key=lambda r: -r["score"])
     for i, r in enumerate(recs, 1):
         r["rank"] = i
 
     out = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "engine": "kaizen-neural-v1",
+        "engine": "kaizen-neural-v2",
+        "methodology": ("Đơn vị phân tích: công đoạn × STT × mã hàng; chỉ số hiện tại từ file "
+                        "định mức mới nhất của từng mã; loại khỏi xếp hạng các dòng thiếu căn cứ số "
+                        "hoặc cơ số tính theo mẻ không khớp. Điểm số từ định mức trong file, chưa đo tại xưởng."),
         "stats": {
             "n_cong_doan": len(feats),
             "n_manual": sum(1 for f in feats if not f["equip"]),
             "n_recommendations": len(recs),
-            "equipment_kb_tokens": len(kb),
+            "skipped_insufficient_data": skipped_insufficient,
+            "skipped_batch_basis": skipped_basis,
         },
-        "top_equipment": sorted(
-            {e for f in feats for e in f["equip"]},
-        )[:40],
-        "recommendations": recs[:120],
+        "top_equipment": sorted({e for f in feats for e in f["equip"]})[:40],
+        "recommendations": recs,
     }
     json.dump(out, open(OUT, "w", encoding="utf-8"), ensure_ascii=False)
-    print(f"kaizen: {len(feats)} cong doan, {len(recs)} recommendations -> {OUT}")
+    print(f"kaizen v2: {len(feats)} sub-feats, {len(recs)} recommendations, "
+          f"skipped insufficient={skipped_insufficient}, batch-basis={skipped_basis} -> {OUT}")
 
 
 if __name__ == "__main__":

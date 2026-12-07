@@ -11,6 +11,7 @@ const TYPE_TONE: Record<string, string> = {
   GIAM_NGUOI: "bg-violet-100 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300",
   CHUAN_HOA_THOI_GIAN: "bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300",
   BAT_THUONG: "bg-orange-100 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300",
+  DA_CAI_TIEN: "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300",
 };
 
 export default function KaizenList({

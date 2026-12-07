@@ -159,11 +159,14 @@ export interface KaizenRecommendation {
 export interface KaizenData {
   generated_at: string;
   engine: string;
+  methodology?: string;
   stats: {
     n_cong_doan: number;
     n_manual: number;
     n_recommendations: number;
-    equipment_kb_tokens: number;
+    equipment_kb_tokens?: number;
+    skipped_insufficient_data?: number;
+    skipped_batch_basis?: number;
   };
   top_equipment: string[];
   recommendations: KaizenRecommendation[];
