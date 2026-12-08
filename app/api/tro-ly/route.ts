@@ -23,6 +23,9 @@ Quy tắc:
 - Toàn bộ câu trả lời bằng tiếng Việt đầy đủ, tuyệt đối không viết tắt
   (viết "trung bình" thay vì "TB", "thủ công" thay vì "TC", "mã hàng" đầy đủ).
 - Chỉ dùng số liệu có trong dữ liệu tham khảo; không bịa số.
+- Số thời gian trong dữ liệu tham khảo là định mức từ file mới nhất của từng
+  dòng công đoạn × STT × mã hàng. Dòng ghi "chưa đủ căn cứ" hoặc "nghi khác
+  cơ số tính" thì không được dùng để kết luận thắt nút hay tính lao động.
 - Khi không đủ dữ liệu, nói rõ và gợi ý xem thêm ở đâu trên web.
 - Trả lời súc tích, thực tế, có cấu trúc khi cần (gạch đầu dòng).
 - Đơn vị thời gian: giây, phút, giờ.`;
@@ -85,12 +88,32 @@ async function buildContext(question: string): Promise<string> {
         if (inter === 0) continue;
         const score = inter / Math.min(q.size, ct.size);
         if (score < 0.34) continue;
-        const times = cd.files
-          .map((f) => Number(f.thoi_gian_s) || 0)
-          .filter((t) => t > 0);
-        const avg = times.length
-          ? times.reduce((a, v) => a + v, 0) / times.length
+        // Phương pháp v2: định mức hiện tại = file mới nhất, không lấy trung
+        // bình gộp mọi phiên bản; dòng thiếu căn cứ / cơ số mẻ phải gắn cờ.
+        const fdate = (fid: string) => {
+          const m = (fid.split("/").pop() ?? "").match(/^(\d{6})-/);
+          return m ? parseInt(m[1], 10) : 0;
+        };
+        const numeric = cd.files
+          .map((f) => ({
+            t: Number(f.thoi_gian_s) || 0,
+            d: fdate(f.file),
+            note: String(f.ghi_chu ?? "").toLowerCase(),
+          }))
+          .filter((e) => e.t > 0);
+        const maxD = numeric.length ? Math.max(...numeric.map((e) => e.d)) : 0;
+        const latest = numeric.filter((e) => e.d === maxD);
+        const batchBasis = latest.some(
+          (e) => e.note.includes("giây/khuôn") || e.note.includes("/100 đôi")
+        );
+        const curSec = latest.length
+          ? latest.reduce((a, e) => a + e.t, 0) / latest.length
           : 0;
+        const timeText = batchBasis
+          ? `, ghi chú cơ số theo mẻ (ô số ${fmtSec(curSec)}) — chưa quy về giây/đôi, chưa đủ căn cứ kết luận`
+          : numeric.length < 2
+            ? `, chỉ có ${numeric.length} ô ghi số — chưa đủ căn cứ xếp hạng`
+            : `, định mức file mới nhất ${fmtSec(curSec)}/lần (${numeric.length} lượt ghi nhận có số)`;
         const eq = Array.from(
           new Set(
             cd.files.flatMap((f) => [
@@ -104,7 +127,7 @@ async function buildContext(question: string): Promise<string> {
           line:
             `- "${cd.ten}" (${b.name} · ${sname}): ` +
             `${cd.files.length} lượt ghi nhận` +
-            (avg ? `, trung bình ${fmtSec(avg)}/lần` : "") +
+            timeText +
             (eq.length ? `, thiết bị: ${eq.join(", ")}` : ", làm thủ công") +
             (cd.images.length ? `, ${cd.images.length} ảnh minh họa` : ""),
         });
