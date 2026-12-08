@@ -22,7 +22,8 @@ export interface LineMetric {
   hasThietBi: boolean;
   nNumeric: number;
   latestDate: number; // YYMMDD của file mới nhất
-  basisSuspect: boolean; // cùng tên lệch >=10x giữa các nhãn -> nghi khác cơ số
+  basisSuspect: boolean; // nghi khác cơ số: lệch >=10x giữa các nhãn, hoặc lệch >=3x so với đồng thuận cùng tên/ghi chú (v2.1)
+  noteSig: string; // chữ ký ghi chú của file mới nhất (kg/đôi hoặc ghi chú đã chuẩn hóa)
 }
 
 export interface BrandSummary {
@@ -87,6 +88,7 @@ export interface DashboardData {
     totalLines: number;
     skippedInsufficient: number;
     skippedBatchBasis: number;
+    basisSuspect: number;
     pctManual: number;
     topBottleneck: LineMetric | null;
     totalHours: number;
@@ -165,6 +167,10 @@ export function computeDashboard(
     }
     const equip = new Set<string>();
     latest.forEach((e) => e.equip.forEach((x) => equip.add(x)));
+    const noteTxt = norm(
+      Array.from(new Set(latest.map((e) => e.ghiChu).filter(Boolean))).join("; ")
+    );
+    const kg = noteTxt.match(/(\d+(?:[.,]\d+)?)\s*kg/);
     lines.push({
       ten: sub.ten,
       brandId: sub.brandId,
@@ -178,6 +184,7 @@ export function computeDashboard(
       nNumeric: numeric.length,
       latestDate: maxDate,
       basisSuspect: false,
+      noteSig: kg ? `kg:${kg[1].replace(",", ".")}` : noteTxt,
     });
   }
 
@@ -189,25 +196,79 @@ export function computeDashboard(
     arr.push(l);
     byName.set(k, arr);
   }
+  const medianOf = (vals: number[]): number => {
+    const s = [...vals].sort((a, b) => a - b);
+    const n = s.length;
+    return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
+  };
   for (const arr of Array.from(byName.values())) {
     const brands = new Set(arr.map((l) => l.brandId));
     if (brands.size < 2) continue;
     const secs = arr.map((l) => l.curSec).filter((s) => s > 0);
-    if (secs.length >= 2 && Math.max(...secs) / Math.min(...secs) >= 10) {
-      arr.forEach((l) => (l.basisSuspect = true));
-    }
+    if (secs.length < 2 || Math.max(...secs) / Math.min(...secs) < 10) continue;
+    // Chỉ gắn cờ dòng lệch >=10x so với trung vị liên nhãn (vd Quét keo bàn
+    // JILEON 385s so với ADIDAS/TERRA 3,6-5s), không gắn cờ cả nhóm.
+    const med = medianOf(secs);
+    if (med <= 0) continue;
+    arr.forEach((l) => {
+      if (l.curSec > 0 && Math.max(l.curSec / med, med / l.curSec) >= 10) {
+        l.basisSuspect = true;
+      }
+    });
   }
+
+  // Guard v2.1 (khớp kaizen-engine.py): nghi khác cơ số theo đồng thuận.
+  // Trong nhóm cùng (nhãn, công đoạn sản xuất, tên, chữ ký ghi chú), nếu >=3
+  // dòng chum quanh trung vị (lệch <=1,5x) mà một dòng lệch >=3x và là thiểu
+  // số thì dòng đó nghi khác cơ số. Nhóm không ghi chú chỉ đánh dấu khi dòng
+  // lệch trùng STT với một dòng đồng thuận ở mã khác (cùng tên chưa chắc
+  // cùng thao tác — bài học engine v1).
+  const byCons = new Map<string, LineMetric[]>();
+  for (const l of lines) {
+    const k = [l.brandId, l.stage, norm(l.ten), l.noteSig].join("|");
+    const arr = byCons.get(k) ?? [];
+    arr.push(l);
+    byCons.set(k, arr);
+  }
+  for (const [k, grp] of Array.from(byCons.entries())) {
+    if (grp.length < 4) continue;
+    const med = medianOf(grp.map((g) => g.curSec));
+    if (med <= 0) continue;
+    const cluster = grp.filter((g) => g.curSec >= med / 1.5 && g.curSec <= med * 1.5);
+    if (cluster.length < 3) continue;
+    const cmed = medianOf(cluster.map((g) => g.curSec));
+    const sig = k.split("|")[3] ?? "";
+    const candidates = grp.filter((g) => {
+      if (cluster.includes(g) || g.curSec <= 0) return false;
+      const ratio = Math.max(g.curSec / cmed, cmed / g.curSec);
+      if (ratio < 3) return false;
+      if (
+        sig === "" &&
+        !cluster.some((c) => c.stt === g.stt && c.maHang !== g.maHang)
+      )
+        return false;
+      return true;
+    });
+    if (!candidates.length || candidates.length >= cluster.length) continue;
+    candidates.forEach((g) => (g.basisSuspect = true));
+  }
+  const basisSuspectCount = lines.filter((l) => l.basisSuspect).length;
 
   const brands: BrandSummary[] = Object.entries(stages.brands).map(([bid, b]) => {
     const bl = lines.filter((l) => l.brandId === bid);
     const withTb = bl.filter((l) => l.hasThietBi).length;
-    const tot = bl.reduce((s, l) => s + l.curSec, 0);
+    // Tổng định mức chỉ cộng dòng đủ căn cứ cơ số; dòng nghi khác cơ số
+    // không vào tổng giờ/trung bình cho tới khi TTKT xác nhận.
+    const tot = bl
+      .filter((l) => !l.basisSuspect)
+      .reduce((s, l) => s + l.curSec, 0);
+    const nClean = bl.filter((l) => !l.basisSuspect).length;
     return {
       brandId: bid,
       brandName: b.name,
       nLines: bl.length,
       pctThietBi: bl.length ? (withTb / bl.length) * 100 : 0,
-      avgSec: bl.length ? tot / bl.length : 0,
+      avgSec: nClean ? tot / nClean : 0,
       totalHours: tot / 3600,
     };
   });
@@ -235,7 +296,7 @@ export function computeDashboard(
   }
   if (kaizenTop[0]) {
     highlights.push(
-      `Ưu tiên kaizen số 1 theo engine v2: “${kaizenTop[0].cong_doan}” (${kaizenTop[0].brand} · ${kaizenTop[0].stage}) — ${kaizenTop[0].suggestion}`
+      `Ưu tiên kaizen số 1 theo engine v2.1: “${kaizenTop[0].cong_doan}” (${kaizenTop[0].brand} · ${kaizenTop[0].stage}) — ${kaizenTop[0].suggestion}`
     );
   }
   if (bestMech && brands.length > 1) {
@@ -258,6 +319,7 @@ export function computeDashboard(
       totalLines: lines.length,
       skippedInsufficient,
       skippedBatchBasis,
+      basisSuspect: basisSuspectCount,
       pctManual,
       topBottleneck,
       totalHours,

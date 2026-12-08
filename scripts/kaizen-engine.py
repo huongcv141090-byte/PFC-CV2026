@@ -23,6 +23,18 @@ v2 (2026-12-07, stat-honesty fix sau audit thu cong):
 Triet ly: phep tinh giao cho chuong trinh; khong tu nhan "AI du doan"
 khi chua co mo hinh huan luyen that. Diem so rut tu dinh muc trong file,
 chua phai do thuc te tai xuong.
+
+v2.1 (2026-12-08, audit phan con lai cua 2026-12-07): guard "nghi khac co
+so theo dong thuan" — trong nhom cung (nhan, cong doan san xuat, ten,
+chu ky ghi chu kg/doi hoac ghi chu), neu >=3 dong cung chum quanh trung
+vi (lech <=1,5x) ma mot dong lech >=3x thi dong do bi danh dau nghi khac
+co so (vd 5 STT Can luyen kin cua file CALF cu 260720: 35/55/45/57,81/50s
+so voi dong thuan 0,34/2,4/3,2/3,02/13,91s cung kg/doi; ban SS27 ke tiep
+cua chinh CALF da ghi gia tri nho). Dong bi danh dau khong vao xep hang
+Giam lao dong/Thay thu cong/Bat thuong, khong tinh vao chenh lech Chuan
+hoa; thay vao do thanh de xuat "Nghi khac co so" de TTKT xac nhan/sua
+file. Gia tri <1s (0,25-0,53s) deu gan ghi chu kg/doi voi ti le ~13-20
+giay/kg -> co so theo doi, khong phai theo me.
 """
 import json
 import os
@@ -203,6 +215,100 @@ def main():
         f["n_ma_op"] = len({g["ma_hang"] for g in grp})
         f["op_group"] = grp
 
+    # ---------- GUARD v2.1: nghi khac co so theo dong thuan ----------
+    def note_sig(f):
+        txt = norm("; ".join(f["ghi_chu"]))
+        m = re.search(r"(\d+(?:[.,]\d+)?)\s*kg", txt)
+        if m:
+            return "kg:" + m.group(1).replace(",", ".")
+        return txt
+
+    def median(vals):
+        s = sorted(vals)
+        n = len(s)
+        return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
+
+    for f in feats:
+        f["note_sig"] = note_sig(f)
+        f["basis_suspect"] = False
+        f["suspect_reason"] = ""
+    by_cons = defaultdict(list)
+    for f in feats:
+        by_cons[(f["brand_id"], f["stage"], norm(f["ten"]), f["note_sig"])].append(f)
+    suspect_groups = []
+    for key, grp in by_cons.items():
+        if len(grp) < 4:
+            continue
+        med = median([g["t_cur"] for g in grp])
+        if med <= 0:
+            continue
+        cluster = [g for g in grp if med / 1.5 <= g["t_cur"] <= med * 1.5]
+        if len(cluster) < 3:
+            continue
+        cmed = median([g["t_cur"] for g in cluster])
+        sig = key[3]
+        candidates = []
+        for g in grp:
+            if g in cluster:
+                continue
+            ratio = max(g["t_cur"] / cmed, cmed / g["t_cur"]) if cmed > 0 and g["t_cur"] > 0 else 0
+            if ratio < 3:
+                continue
+            # Nhom khong ghi chu: cung ten chua chac cung thao tac (bai hoc v1).
+            # Chi danh dau khi dong lech trung STT voi mot dong dong thuan o ma
+            # hang khac (cung o thao tac), tranh danh dau nham hai thao tac con
+            # khac nhau chi trung ten.
+            if sig == "" and not any(
+                    c["stt"] == g["stt"] and c["ma_hang"] != g["ma_hang"] for c in cluster):
+                continue
+            candidates.append((g, ratio))
+        # Phan phoi hai dinh (nhom lech dong hon chum dong thuan) -> khong danh
+        # dau: do la hai thao tac con khac nhau, khong phai loi co so.
+        if not candidates or len(candidates) >= len(cluster):
+            continue
+        suspects = []
+        for g, ratio in candidates:
+            g["basis_suspect"] = True
+            g["suspect_reason"] = (
+                f"lech {fmt_num(ratio)}x so voi dong thuan {fmt_sec(cmed)} "
+                f"cua {len(cluster)} dong cung ten/cung ghi chu")
+            suspects.append(g)
+        suspect_groups.append((key, cluster, suspects, cmed))
+
+    # Guard v2.1b: nghi khac co so lien nhan — cung ten, lech >=10x so voi
+    # trung vi lien nhan (vd Quet keo ban JILEON 385,57s so voi ADIDAS/TERRA
+    # 3,6-5s). Chi danh dau dong lech, khong danh dau ca nhom.
+    by_name_all = defaultdict(list)
+    for f in feats:
+        by_name_all[norm(f["ten"])].append(f)
+    for name, grp in by_name_all.items():
+        if len({g["brand_id"] for g in grp}) < 2:
+            continue
+        secs = [g["t_cur"] for g in grp if g["t_cur"] > 0]
+        if len(secs) < 2 or max(secs) / min(secs) < 10:
+            continue
+        med = median(secs)
+        if med <= 0:
+            continue
+        cluster = [g for g in grp if med / 1.5 <= g["t_cur"] <= med * 1.5]
+        suspects = []
+        for g in grp:
+            if g["t_cur"] <= 0:
+                continue
+            ratio = max(g["t_cur"] / med, med / g["t_cur"])
+            if ratio >= 10 and not g["basis_suspect"]:
+                g["basis_suspect"] = True
+                g["suspect_reason"] = (
+                    f"lech {fmt_num(ratio)}x so voi trung vi lien nhan {fmt_sec(med)}")
+                suspects.append(g)
+            elif ratio >= 10 and g["basis_suspect"]:
+                suspects.append(g)
+        if suspects and cluster:
+            f0 = max(suspects, key=lambda x: x["t_cur"])
+            suspect_groups.append(
+                ((f0["brand_id"], f0["stage"], name, "lien-nhan"), cluster, suspects, med))
+    n_basis_suspect = sum(1 for f in feats if f["basis_suspect"])
+
     # ---------- PATTERN LAYER ----------
     equipped = [f for f in feats if f["equip"]]
 
@@ -299,7 +405,8 @@ def main():
                     + (f" · ghi chú: {note}" if note else ""))
 
     # 1. Giam lao dong: theo dinh muc hien tai, kem benchmark lien nhan
-    for f in sorted(feats, key=lambda x: -(x["nguoi_cur"] * x["t_cur"]))[:12]:
+    for f in sorted([x for x in feats if not x["basis_suspect"]],
+                    key=lambda x: -(x["nguoi_cur"] * x["t_cur"]))[:12]:
         if f["nguoi_cur"] < 2 or id(f) in improved_keys:
             continue
         score = f["nguoi_cur"] * f["t_cur"] * f["n_ma_op"]
@@ -320,7 +427,7 @@ def main():
 
     # 2. Thay thu cong bang may
     for f in feats:
-        if f["equip"] or id(f) in improved_keys:
+        if f["equip"] or id(f) in improved_keys or f["basis_suspect"]:
             continue
         sims = similar(f, equipped, top=3, min_j=0.25)
         if not sims:
@@ -341,27 +448,36 @@ def main():
     for f in feats:
         by_name[(f["brand_id"], f["stage"], norm(f["ten"]))].append(f)
     for key, grp in by_name.items():
-        vals = sorted({round(g["t_cur"], 3) for g in grp})
-        if len(grp) < 2 or len(vals) < 2:
+        clean = [g for g in grp if not g["basis_suspect"]]
+        suspects = [g for g in grp if g["basis_suspect"]]
+        vals = sorted({round(g["t_cur"], 3) for g in clean})
+        if len(clean) < 2 or len(vals) < 2:
             continue
         mx, mn = max(vals), min(vals)
         if mn <= 0 or mx / mn < 2 or mx < 10:
             continue
-        f0 = max(grp, key=lambda x: x["t_cur"])
+        f0 = max(clean, key=lambda x: x["t_cur"])
         detail = "; ".join(
             f"STT {g['stt']} · {g['ma_hang']}: {fmt_sec(g['t_cur'])}"
-            for g in sorted(grp, key=lambda x: -x["t_cur"])[:6])
-        score = mx * len({g["ma_hang"] for g in grp}) * 0.5
+            for g in sorted(clean, key=lambda x: -x["t_cur"])[:6])
+        ev = (f"“{f0['ten']}” ({f0['brand']}) gồm {len(clean)} dòng STT/mã hàng khác nhau, "
+              f"định mức hiện tại chênh {fmt_num(mx/mn)}× ({fmt_sec(mn)} – {fmt_sec(mx)}): {detail}")
+        if suspects:
+            ev += (" · Đã loại khỏi chênh lệch trên "
+                   f"{len(suspects)} dòng nghi khác cơ số ("
+                   + "; ".join(f"STT {g['stt']} · {g['ma_hang']}: {fmt_sec(g['t_cur'])}"
+                               for g in suspects[:4])
+                   + ") — xem đề xuất Nghi khác cơ số")
+        score = mx * len({g["ma_hang"] for g in clean}) * 0.5
         add("CHUAN_HOA_THOI_GIAN", "Chuẩn hóa thời gian", f0, score, SCORE_NOTE_V2,
             "Cùng tên chưa chắc cùng thao tác: xác nhận phạm vi từng dòng STT/mã hàng, dòng nào thật sự cùng thao tác mới chuẩn hóa định mức",
-            f"“{f0['ten']}” ({f0['brand']}) gồm {len(grp)} dòng STT/mã hàng khác nhau, "
-            f"định mức hiện tại chênh {fmt_num(mx/mn)}× ({fmt_sec(mn)} – {fmt_sec(mx)}): {detail}",
-            ma_list=sorted({g["ma_hang"] for g in grp}),
-            color_list=sorted({c for g in grp for c in g["colors"]}))
+            ev,
+            ma_list=sorted({g["ma_hang"] for g in clean}),
+            color_list=sorted({c for g in clean for c in g["colors"]}))
 
     # 4. Bat thuong: nhanh/cham bat thuong so voi nhom tuong tu (da loai truong hop da cai tien)
     for f in feats:
-        if id(f) in improved_keys or f["t_cur"] < 30:
+        if id(f) in improved_keys or f["t_cur"] < 30 or f["basis_suspect"]:
             continue
         sims = [g for _, g in similar(f, feats, top=10, min_j=0.4, same_brand=True)]
         sims = [g for g in sims if not (norm(g["ten"]) == norm(f["ten"]) and g["stt"] == f["stt"])]
@@ -383,6 +499,34 @@ def main():
                 add("BAT_THUONG", "Bất thường cần audit", f,
                     f["t_cur"] * f["n_ma_op"] * 0.6, SCORE_NOTE_V2, sugg, ev)
 
+    # 5. Nghi khac co so theo dong thuan (v2.1): khong xep hang cai tien,
+    #    de TTKT xac nhan co so va sua file dinh muc.
+    for (bid, stage, _name, sig), cluster, suspects, cmed in suspect_groups:
+        f0 = max(suspects, key=lambda x: x["t_cur"])
+        multi_brand = len({g["brand_id"] for g in cluster + suspects}) > 1
+
+        def line_txt(g, with_file=False):
+            b = f"{g['brand']} · " if multi_brand else ""
+            t = f" (file tới {g['latest_date']})" if with_file else ""
+            return f"{b}STT {g['stt']} · {g['ma_hang']}: {fmt_sec(g['t_cur'])}{t}"
+
+        cons = "; ".join(line_txt(g) for g in sorted(cluster, key=lambda x: x["t_cur"])[:5])
+        susp = "; ".join(
+            line_txt(g, with_file=True)
+            for g in sorted(suspects, key=lambda x: -x["t_cur"]))
+        sig_txt = (f" · cùng ghi chú “{'; '.join(f0['ghi_chu'])}”"
+                   if f0["ghi_chu"] and sig != "lien-nhan" else
+                   " · đối chiếu liên nhãn" if sig == "lien-nhan" else "")
+        add("NGHI_CO_SO", "Nghi khác cơ số — cần TTKT xác nhận", f0,
+            sum(g["t_cur"] for g in suspects) * 2, SCORE_NOTE_V2,
+            "TTKT xác nhận cơ số tính của các dòng lệch (theo đôi hay theo mẻ/bàn) và sửa lại trong file định mức; chưa dùng các dòng này để tính lao động hay chuẩn hóa",
+            f"“{f0['ten']}” ({f0['brand']} · {stage}){sig_txt}: {len(cluster)} dòng cùng chum quanh "
+            f"{fmt_sec(cmed)}/lần ({cons}) nhưng {len(suspects)} dòng lệch ≥3×: {susp}. "
+            f"Lệch cùng ghi chú/cùng khối lượng thường là khác cơ số tính hoặc số cũ chưa cập nhật, "
+            f"không phải chênh lệch thao tác thật",
+            ma_list=sorted({g["ma_hang"] for g in suspects + cluster}),
+            color_list=sorted({c for g in suspects + cluster for c in g["colors"]}))
+
     # Gop de xuat trung (cung loai + cong doan + STT, khac ma hang): giu ban diem cao nhat,
     # evidence cua ban giu lai da liet ke cac ma hang trong nhom.
     deduped = {}
@@ -397,16 +541,19 @@ def main():
 
     out = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "engine": "kaizen-neural-v2",
+        "engine": "kaizen-neural-v2.1",
         "methodology": ("Đơn vị phân tích: công đoạn × STT × mã hàng; chỉ số hiện tại từ file "
-                        "định mức mới nhất của từng mã; loại khỏi xếp hạng các dòng thiếu căn cứ số "
-                        "hoặc cơ số tính theo mẻ không khớp. Điểm số từ định mức trong file, chưa đo tại xưởng."),
+                        "định mức mới nhất của từng mã; loại khỏi xếp hạng các dòng thiếu căn cứ số, "
+                        "cơ số tính theo mẻ không khớp, và các dòng nghi khác cơ số theo đồng thuận "
+                        "(cùng tên/cùng ghi chú mà lệch ≥3× so với chum ≥3 dòng còn lại). "
+                        "Điểm số từ định mức trong file, chưa đo tại xưởng."),
         "stats": {
             "n_cong_doan": len(feats),
             "n_manual": sum(1 for f in feats if not f["equip"]),
             "n_recommendations": len(recs),
             "skipped_insufficient_data": skipped_insufficient,
             "skipped_batch_basis": skipped_basis,
+            "basis_suspect": n_basis_suspect,
         },
         "top_equipment": sorted({e for f in feats for e in f["equip"]})[:40],
         "recommendations": recs,

@@ -52,10 +52,12 @@ export default async function LeadershipDashboard() {
       </div>
       <p className="text-sm text-slate-600 dark:text-slate-400 mb-5">
         Nhìn nhanh điểm nổi bật, thắt nút và cơ hội kaizen từ dữ liệu định mức thời gian.
-        Phương pháp v2: tính theo từng dòng công đoạn × STT × mã hàng, lấy định mức từ file
+        Phương pháp v2.1: tính theo từng dòng công đoạn × STT × mã hàng, lấy định mức từ file
         mới nhất của từng mã; loại {d.kpis.skippedInsufficient} dòng thiếu căn cứ số và{" "}
-        {d.kpis.skippedBatchBasis} dòng cơ số tính theo mẻ. Mọi con số là định mức trong
-        file Excel, chưa đo tại xưởng.
+        {d.kpis.skippedBatchBasis} dòng cơ số tính theo mẻ; {d.kpis.basisSuspect} dòng nghi
+        khác cơ số (theo đồng thuận cùng tên/ghi chú hoặc lệch ≥10× liên nhãn) được gắn cờ
+        và không tính vào tổng định mức. Mọi con số
+        là định mức trong file Excel, chưa đo tại xưởng.
       </p>
 
       {/* KPIs */}
@@ -141,7 +143,7 @@ export default async function LeadershipDashboard() {
         {/* Kaizen */}
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 p-4">
           <p className="font-bold text-sm mb-1 text-slate-900 dark:text-slate-100">
-            💡 Ưu tiên Kaizen hàng đầu (engine v2)
+            💡 Ưu tiên Kaizen hàng đầu (engine v2.1)
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
             Xếp hạng theo điểm ưu tiên từ định mức hiện tại — chi tiết tại trang Kaizen
