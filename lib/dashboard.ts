@@ -23,6 +23,8 @@ export interface LineMetric {
   nNumeric: number;
   latestDate: number; // YYMMDD của file mới nhất
   basisSuspect: boolean; // nghi khác cơ số: lệch >=10x giữa các nhãn, hoặc lệch >=3x so với đồng thuận cùng tên/ghi chú (v2.1)
+  staleOldFile: boolean; // chỉ còn ở file cũ: tên không còn trong file mới nhất của mã (v2.2)
+  maLatestDate: number; // YYMMDD file mới nhất của mã hàng
   noteSig: string; // chữ ký ghi chú của file mới nhất (kg/đôi hoặc ghi chú đã chuẩn hóa)
 }
 
@@ -89,6 +91,7 @@ export interface DashboardData {
     skippedInsufficient: number;
     skippedBatchBasis: number;
     basisSuspect: number;
+    staleOldFile: number;
     pctManual: number;
     topBottleneck: LineMetric | null;
     totalHours: number;
@@ -145,6 +148,28 @@ export function computeDashboard(
     }
   }
 
+  // Guard v2.2 (khớp kaizen-engine.py): dòng chỉ còn ở file cũ. File mới
+  // nhất của từng mã hàng quyết định "hiện tại"; tên công đoạn không còn
+  // xuất hiện trong file đó thì số là định mức cũ đã bị thay thế/đổi tên/
+  // tách bước — không tính vào tổng định mức và thắt nút, chờ TTKT xác nhận.
+  const maLatestDate = new Map<string, number>();
+  for (const sub of Array.from(subs.values())) {
+    const k = `${sub.brandId}|${sub.maHang}`;
+    for (const e of sub.entries) {
+      if (e.date > (maLatestDate.get(k) ?? 0)) maLatestDate.set(k, e.date);
+    }
+  }
+  const latestTens = new Map<string, Set<string>>();
+  for (const sub of Array.from(subs.values())) {
+    const k = `${sub.brandId}|${sub.maHang}`;
+    if (sub.entries.some((e) => e.date === maLatestDate.get(k))) {
+      const tk = `${k}|${sub.stage}`;
+      const set = latestTens.get(tk) ?? new Set<string>();
+      set.add(norm(sub.ten));
+      latestTens.set(tk, set);
+    }
+  }
+
   const lines: LineMetric[] = [];
   let skippedInsufficient = 0;
   let skippedBatchBasis = 0;
@@ -184,6 +209,10 @@ export function computeDashboard(
       nNumeric: numeric.length,
       latestDate: maxDate,
       basisSuspect: false,
+      staleOldFile:
+        maxDate < (maLatestDate.get(`${sub.brandId}|${sub.maHang}`) ?? maxDate) &&
+        !(latestTens.get(`${sub.brandId}|${sub.maHang}|${sub.stage}`)?.has(norm(sub.ten)) ?? false),
+      maLatestDate: maLatestDate.get(`${sub.brandId}|${sub.maHang}`) ?? maxDate,
       noteSig: kg ? `kg:${kg[1].replace(",", ".")}` : noteTxt,
     });
   }
@@ -253,16 +282,18 @@ export function computeDashboard(
     candidates.forEach((g) => (g.basisSuspect = true));
   }
   const basisSuspectCount = lines.filter((l) => l.basisSuspect).length;
+  const staleOldFileCount = lines.filter((l) => l.staleOldFile).length;
 
   const brands: BrandSummary[] = Object.entries(stages.brands).map(([bid, b]) => {
     const bl = lines.filter((l) => l.brandId === bid);
     const withTb = bl.filter((l) => l.hasThietBi).length;
-    // Tổng định mức chỉ cộng dòng đủ căn cứ cơ số; dòng nghi khác cơ số
-    // không vào tổng giờ/trung bình cho tới khi TTKT xác nhận.
+    // Tổng định mức chỉ cộng dòng đủ căn cứ cơ số; dòng nghi khác cơ số và
+    // dòng chỉ còn ở file cũ không vào tổng giờ/trung bình cho tới khi TTKT
+    // xác nhận.
     const tot = bl
-      .filter((l) => !l.basisSuspect)
+      .filter((l) => !l.basisSuspect && !l.staleOldFile)
       .reduce((s, l) => s + l.curSec, 0);
-    const nClean = bl.filter((l) => !l.basisSuspect).length;
+    const nClean = bl.filter((l) => !l.basisSuspect && !l.staleOldFile).length;
     return {
       brandId: bid,
       brandName: b.name,
@@ -273,7 +304,12 @@ export function computeDashboard(
     };
   });
 
-  const bottlenecks = [...lines].sort((a, b) => b.curSec - a.curSec).slice(0, 8);
+  // Thắt nút chỉ xét dòng còn trong file mới nhất của mã; dòng chỉ còn ở
+  // file cũ không phải định mức hiện tại.
+  const bottlenecks = lines
+    .filter((l) => !l.staleOldFile)
+    .sort((a, b) => b.curSec - a.curSec)
+    .slice(0, 8);
   const topBottleneck = bottlenecks[0] ?? null;
   const manual = lines.filter((l) => !l.hasThietBi).length;
   const pctManual = lines.length ? (manual / lines.length) * 100 : 0;
@@ -296,12 +332,17 @@ export function computeDashboard(
   }
   if (kaizenTop[0]) {
     highlights.push(
-      `Ưu tiên kaizen số 1 theo engine v2.1: “${kaizenTop[0].cong_doan}” (${kaizenTop[0].brand} · ${kaizenTop[0].stage}) — ${kaizenTop[0].suggestion}`
+      `Ưu tiên kaizen số 1 theo engine v2.2: “${kaizenTop[0].cong_doan}” (${kaizenTop[0].brand} · ${kaizenTop[0].stage}) — ${kaizenTop[0].suggestion}`
     );
   }
   if (bestMech && brands.length > 1) {
     highlights.push(
       `${bestMech.brandName} có tỷ lệ dòng dùng thiết bị cao nhất (${bestMech.pctThietBi.toFixed(1)}%) — mô hình để nhân rộng sang nhãn còn lại`
+    );
+  }
+  if (staleOldFileCount > 0) {
+    highlights.push(
+      `${staleOldFileCount} dòng chỉ còn ở file cũ (tên không còn trong file mới nhất của mã) đã loại khỏi tổng định mức và xếp hạng — chờ TTKT xác nhận còn dùng hay đã thay thế`
     );
   }
   if (standardize.length) {
@@ -320,6 +361,7 @@ export function computeDashboard(
       skippedInsufficient,
       skippedBatchBasis,
       basisSuspect: basisSuspectCount,
+      staleOldFile: staleOldFileCount,
       pctManual,
       topBottleneck,
       totalHours,

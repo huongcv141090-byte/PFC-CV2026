@@ -215,6 +215,33 @@ def main():
         f["n_ma_op"] = len({g["ma_hang"] for g in grp})
         f["op_group"] = grp
 
+    # ---------- GUARD v2.2: dong chi con o file cu ----------
+    # "Hien tai" cua mot dong phai nam trong file moi nhat cua chinh ma hang
+    # do. Dong co ten khong con xuat hien trong file moi nhat cua ma (vd
+    # "Dan chan bun + phu bot cach li" 600s chi o file CALF cu 260703/260710,
+    # ban SS27 260926 ghi "Dan chan bun" 195s o STT 66) la so cu da bi thay
+    # the/doi ten/tach buoc: khong tinh vao tong dinh muc va xep hang, chuyen
+    # thanh cau hoi TTKT. Cung ten nhung danh so lai STT o file moi thi khong
+    # phai dong cu (ten van con trong file moi nhat).
+    ma_latest_date = {}
+    for sub in subs.values():
+        k = (sub["brand_id"], sub["ma_hang"])
+        for e in sub["entries"]:
+            if e["date"] > ma_latest_date.get(k, 0):
+                ma_latest_date[k] = e["date"]
+    latest_tens = defaultdict(set)
+    for sub in subs.values():
+        k = (sub["brand_id"], sub["ma_hang"])
+        if any(e["date"] == ma_latest_date.get(k) for e in sub["entries"]):
+            latest_tens[(k[0], k[1], sub["stage"])].add(norm(sub["ten"]))
+    for f in feats:
+        k = (f["brand_id"], f["ma_hang"])
+        f["ma_latest_date"] = ma_latest_date.get(k, f["latest_date"])
+        f["stale_old"] = (
+            f["latest_date"] < f["ma_latest_date"]
+            and norm(f["ten"]) not in latest_tens.get((k[0], k[1], f["stage"]), set()))
+    n_stale_old = sum(1 for f in feats if f["stale_old"])
+
     # ---------- GUARD v2.1: nghi khac co so theo dong thuan ----------
     def note_sig(f):
         txt = norm("; ".join(f["ghi_chu"]))
@@ -310,7 +337,8 @@ def main():
     n_basis_suspect = sum(1 for f in feats if f["basis_suspect"])
 
     # ---------- PATTERN LAYER ----------
-    equipped = [f for f in feats if f["equip"]]
+    equipped = [f for f in feats if f["equip"] and not f["stale_old"]]
+    clean_pool = [f for f in feats if not f["stale_old"] and not f["basis_suspect"]]
 
     def similar(f, pool, top=5, min_j=0.4, same_brand=None):
         scored = []
@@ -405,7 +433,7 @@ def main():
                     + (f" · ghi chú: {note}" if note else ""))
 
     # 1. Giam lao dong: theo dinh muc hien tai, kem benchmark lien nhan
-    for f in sorted([x for x in feats if not x["basis_suspect"]],
+    for f in sorted([x for x in feats if not x["basis_suspect"] and not x["stale_old"]],
                     key=lambda x: -(x["nguoi_cur"] * x["t_cur"]))[:12]:
         if f["nguoi_cur"] < 2 or id(f) in improved_keys:
             continue
@@ -413,7 +441,7 @@ def main():
         ev = (f"{op_dim_text(f)} · mã {f['ma_hang']} (STT {f['stt']}): "
               f"{fmt_sec(f['t_cur'])}/lần · {fmt_num(f['nguoi_cur'])} người/lượt (định mức)"
               + trend_text(f))
-        bench = similar(f, feats, top=3, min_j=0.5, same_brand=False)
+        bench = similar(f, clean_pool, top=3, min_j=0.5, same_brand=False)
         bench = [(s, g) for s, g in bench if g["t_cur"] < f["t_cur"]]
         if bench:
             _, g = bench[0]
@@ -427,7 +455,7 @@ def main():
 
     # 2. Thay thu cong bang may
     for f in feats:
-        if f["equip"] or id(f) in improved_keys or f["basis_suspect"]:
+        if f["equip"] or id(f) in improved_keys or f["basis_suspect"] or f["stale_old"]:
             continue
         sims = similar(f, equipped, top=3, min_j=0.25)
         if not sims:
@@ -448,8 +476,9 @@ def main():
     for f in feats:
         by_name[(f["brand_id"], f["stage"], norm(f["ten"]))].append(f)
     for key, grp in by_name.items():
-        clean = [g for g in grp if not g["basis_suspect"]]
+        clean = [g for g in grp if not g["basis_suspect"] and not g["stale_old"]]
         suspects = [g for g in grp if g["basis_suspect"]]
+        stale_grp = [g for g in grp if g["stale_old"] and not g["basis_suspect"]]
         vals = sorted({round(g["t_cur"], 3) for g in clean})
         if len(clean) < 2 or len(vals) < 2:
             continue
@@ -468,6 +497,13 @@ def main():
                    + "; ".join(f"STT {g['stt']} · {g['ma_hang']}: {fmt_sec(g['t_cur'])}"
                                for g in suspects[:4])
                    + ") — xem đề xuất Nghi khác cơ số")
+        if stale_grp:
+            ev += (" · Đã loại khỏi chênh lệch trên "
+                   f"{len(stale_grp)} dòng chỉ còn ở file cũ ("
+                   + "; ".join(f"STT {g['stt']} · {g['ma_hang']}: {fmt_sec(g['t_cur'])}"
+                               f" (file tới {g['latest_date']})"
+                               for g in stale_grp[:4])
+                   + ") — xem đề xuất Chỉ còn ở file cũ")
         score = mx * len({g["ma_hang"] for g in clean}) * 0.5
         add("CHUAN_HOA_THOI_GIAN", "Chuẩn hóa thời gian", f0, score, SCORE_NOTE_V2,
             "Cùng tên chưa chắc cùng thao tác: xác nhận phạm vi từng dòng STT/mã hàng, dòng nào thật sự cùng thao tác mới chuẩn hóa định mức",
@@ -477,9 +513,9 @@ def main():
 
     # 4. Bat thuong: nhanh/cham bat thuong so voi nhom tuong tu (da loai truong hop da cai tien)
     for f in feats:
-        if id(f) in improved_keys or f["t_cur"] < 30 or f["basis_suspect"]:
+        if id(f) in improved_keys or f["t_cur"] < 30 or f["basis_suspect"] or f["stale_old"]:
             continue
-        sims = [g for _, g in similar(f, feats, top=10, min_j=0.4, same_brand=True)]
+        sims = [g for _, g in similar(f, clean_pool, top=10, min_j=0.4, same_brand=True)]
         sims = [g for g in sims if not (norm(g["ten"]) == norm(f["ten"]) and g["stt"] == f["stt"])]
         if len(sims) >= 3:
             med = sorted(g["t_cur"] for g in sims)[len(sims) // 2]
@@ -488,7 +524,7 @@ def main():
                       f"{fmt_sec(f['t_cur'])}/lần, gấp {fmt_num(f['t_cur']/med)} lần trung vị nhóm tương tự"
                       + trend_text(f))
                 sugg = "Audit trực tiếp thao tác — thời gian vượt xa các công đoạn tương tự"
-                cross = [g for _, g in similar(f, feats, top=3, min_j=0.6, same_brand=False)]
+                cross = [g for _, g in similar(f, clean_pool, top=3, min_j=0.6, same_brand=False)]
                 if cross:
                     g0 = min(cross, key=lambda g: g["t_cur"])
                     if g0["t_cur"] > 0 and f["t_cur"] / g0["t_cur"] >= 10:
@@ -527,6 +563,28 @@ def main():
             ma_list=sorted({g["ma_hang"] for g in suspects + cluster}),
             color_list=sorted({c for g in suspects + cluster for c in g["colors"]}))
 
+    # 5b. Dong chi con o file cu (v2.2): khong con trong file moi nhat cua ma.
+    #     Khong xep hang cai tien; de TTKT xac nhan con dung/da doi ten/tach
+    #     buoc. Dong da duoc giai thich boi DA_CAI_TIEN thi bo qua.
+    stale_by_op = defaultdict(list)
+    for f in feats:
+        if f["stale_old"] and id(f) not in improved_keys:
+            stale_by_op[(f["brand_id"], f["stage"], norm(f["ten"]))].append(f)
+    for (bid, stage, _name), grp in stale_by_op.items():
+        f0 = max(grp, key=lambda x: x["t_cur"])
+        detail = "; ".join(
+            f"STT {g['stt']} · {g['ma_hang']}: {fmt_sec(g['t_cur'])} "
+            f"(file tới {g['latest_date']}, file mới nhất của mã {g['ma_latest_date']})"
+            for g in sorted(grp, key=lambda x: -x["t_cur"])[:6])
+        add("SO_CU_FILE_CU", "Chỉ còn ở file cũ — cần TTKT xác nhận", f0,
+            sum(g["t_cur"] for g in grp) * 2, SCORE_NOTE_V2,
+            "TTKT xác nhận: công đoạn còn chạy không, đã đổi tên/tách thành bước nào trong file mới nhất; nếu đã thay thế thì ghi nhận số mới, nếu còn chạy thì bổ sung vào file định mức mới nhất",
+            f"“{f0['ten']}” ({f0['brand']} · {stage}): {detail}. Tên công đoạn không còn xuất hiện "
+            f"trong file mới nhất của mã nên số này là định mức cũ đã bị thay thế, đổi tên hoặc tách bước — "
+            f"chưa dùng để tính lao động hay xếp ưu tiên cho tới khi TTKT xác nhận",
+            ma_list=sorted({g["ma_hang"] for g in grp}),
+            color_list=sorted({c for g in grp for c in g["colors"]}))
+
     # Gop de xuat trung (cung loai + cong doan + STT, khac ma hang): giu ban diem cao nhat,
     # evidence cua ban giu lai da liet ke cac ma hang trong nhom.
     deduped = {}
@@ -541,11 +599,13 @@ def main():
 
     out = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "engine": "kaizen-neural-v2.1",
+        "engine": "kaizen-neural-v2.2",
         "methodology": ("Đơn vị phân tích: công đoạn × STT × mã hàng; chỉ số hiện tại từ file "
                         "định mức mới nhất của từng mã; loại khỏi xếp hạng các dòng thiếu căn cứ số, "
-                        "cơ số tính theo mẻ không khớp, và các dòng nghi khác cơ số theo đồng thuận "
-                        "(cùng tên/cùng ghi chú mà lệch ≥3× so với chum ≥3 dòng còn lại). "
+                        "cơ số tính theo mẻ không khớp, các dòng nghi khác cơ số theo đồng thuận "
+                        "(cùng tên/cùng ghi chú mà lệch ≥3× so với chum ≥3 dòng còn lại), và các dòng "
+                        "chỉ còn ở file cũ (tên không còn trong file mới nhất của mã — số đã bị thay "
+                        "thế/đổi tên/tách bước, chờ TTKT xác nhận). "
                         "Điểm số từ định mức trong file, chưa đo tại xưởng."),
         "stats": {
             "n_cong_doan": len(feats),
@@ -554,13 +614,15 @@ def main():
             "skipped_insufficient_data": skipped_insufficient,
             "skipped_batch_basis": skipped_basis,
             "basis_suspect": n_basis_suspect,
+            "stale_old_file": n_stale_old,
         },
         "top_equipment": sorted({e for f in feats for e in f["equip"]})[:40],
         "recommendations": recs,
     }
     json.dump(out, open(OUT, "w", encoding="utf-8"), ensure_ascii=False)
-    print(f"kaizen v2: {len(feats)} sub-feats, {len(recs)} recommendations, "
-          f"skipped insufficient={skipped_insufficient}, batch-basis={skipped_basis} -> {OUT}")
+    print(f"kaizen v2.2: {len(feats)} sub-feats, {len(recs)} recommendations, "
+          f"skipped insufficient={skipped_insufficient}, batch-basis={skipped_basis}, "
+          f"basis-suspect={n_basis_suspect}, stale-old={n_stale_old} -> {OUT}")
 
 
 if __name__ == "__main__":
