@@ -2,11 +2,14 @@ import type { StagesData } from "./data";
 import type { KaizenData, KaizenRecommendation } from "./data-server";
 
 /**
- * Dashboard lãnh đạo — phương pháp v2 (khớp kaizen-engine.py, audit 2026-12-07):
+ * Dashboard lãnh đạo — phương pháp v2.3 (khớp kaizen-engine.py, audit 2026-12-07):
  * - Đơn vị phân tích: công đoạn × STT × mã hàng (không gộp theo tên).
- * - Chỉ số hiện tại lấy từ file định mức mới nhất của từng mã hàng.
- * - Loại khỏi xếp hạng: dòng có dưới 2 giá trị số (thiếu căn cứ) và dòng
- *   cơ số tính theo mẻ không khớp (ghi chú "giây/khuôn", "/100 đôi"…).
+ * - Chỉ số hiện tại lấy từ file định mức mới nhất của từng mã hàng; dòng chỉ
+ *   xuất hiện trong file mới nhất của mã vẫn là định mức hiện tại.
+ * - Loại khỏi xếp hạng: dòng có dưới 2 giá trị số ngoài file mới nhất của mã
+ *   (thiếu căn cứ), dòng cơ số tính theo mẻ không khớp (ghi chú
+ *   "giây/khuôn", "/100 đôi"…), dòng nghi khác cơ số, dòng chỉ còn ở file cũ,
+ *   và dòng STT cũ của cùng thao tác khi bản mới đánh số lại STT.
  * - Mọi con số là định mức trong file Excel, chưa đo tại xưởng.
  */
 
@@ -24,6 +27,7 @@ export interface LineMetric {
   latestDate: number; // YYMMDD của file mới nhất
   basisSuspect: boolean; // nghi khác cơ số: lệch >=10x giữa các nhãn, hoặc lệch >=3x so với đồng thuận cùng tên/ghi chú (v2.1)
   staleOldFile: boolean; // chỉ còn ở file cũ: tên không còn trong file mới nhất của mã (v2.2)
+  superseded: boolean; // STT cũ của cùng thao tác: bản mới đánh số lại STT, đại diện bởi dòng STT mới nhất (v2.3)
   maLatestDate: number; // YYMMDD file mới nhất của mã hàng
   noteSig: string; // chữ ký ghi chú của file mới nhất (kg/đôi hoặc ghi chú đã chuẩn hóa)
 }
@@ -92,6 +96,7 @@ export interface DashboardData {
     skippedBatchBasis: number;
     basisSuspect: number;
     staleOldFile: number;
+    supersededRenumbered: number;
     pctManual: number;
     topBottleneck: LineMetric | null;
     totalHours: number;
@@ -175,7 +180,12 @@ export function computeDashboard(
   let skippedBatchBasis = 0;
   for (const sub of Array.from(subs.values())) {
     const numeric = sub.entries.filter((e) => e.t > 0);
-    if (numeric.length < 2) {
+    // Dòng chỉ có 1 giá trị số nhưng nằm trong file mới nhất của mã là định
+    // mức hiện tại (vd SS27 đánh số lại STT, mã chỉ có 1 file SS27).
+    const singleLatest =
+      numeric.length === 1 &&
+      numeric[0].date === (maLatestDate.get(`${sub.brandId}|${sub.maHang}`) ?? 0);
+    if (numeric.length < 2 && !singleLatest) {
       skippedInsufficient += 1;
       continue;
     }
@@ -212,10 +222,28 @@ export function computeDashboard(
       staleOldFile:
         maxDate < (maLatestDate.get(`${sub.brandId}|${sub.maHang}`) ?? maxDate) &&
         !(latestTens.get(`${sub.brandId}|${sub.maHang}|${sub.stage}`)?.has(norm(sub.ten)) ?? false),
+      superseded: false,
       maLatestDate: maLatestDate.get(`${sub.brandId}|${sub.maHang}`) ?? maxDate,
       noteSig: kg ? `kg:${kg[1].replace(",", ".")}` : noteTxt,
     });
   }
+
+  // Guard v2.3 (khớp kaizen-engine.py): dòng STT cũ của cùng một thao tác.
+  // Cùng (nhãn, công đoạn sản xuất, tên, mã hàng) nhưng khác STT: dòng có
+  // file mới nhất cũ hơn là bản cũ khi bản mới đánh số lại STT (vd Vệ sinh
+  // CALF STT87 ở file cũ → STT85 ở SS27). Guard v2.2 không bắt được vì tên
+  // vẫn còn trong file mới nhất. Dòng cùng tên cùng mã cùng ngày file mới
+  // nhất (thao tác lặp ở 2 vị trí trong cùng file) thì giữ cả hai.
+  const sameOpLatest = new Map<string, number>();
+  for (const l of lines) {
+    const k = [l.brandId, l.stage, norm(l.ten), l.maHang].join("|");
+    sameOpLatest.set(k, Math.max(sameOpLatest.get(k) ?? 0, l.latestDate));
+  }
+  for (const l of lines) {
+    const k = [l.brandId, l.stage, norm(l.ten), l.maHang].join("|");
+    l.superseded = l.latestDate < (sameOpLatest.get(k) ?? l.latestDate);
+  }
+  const supersededCount = lines.filter((l) => l.superseded).length;
 
   // Nghi khác cơ số: cùng tên công đoạn, định mức hiện tại lệch >=10 lần giữa các nhãn
   const byName = new Map<string, LineMetric[]>();
@@ -287,13 +315,15 @@ export function computeDashboard(
   const brands: BrandSummary[] = Object.entries(stages.brands).map(([bid, b]) => {
     const bl = lines.filter((l) => l.brandId === bid);
     const withTb = bl.filter((l) => l.hasThietBi).length;
-    // Tổng định mức chỉ cộng dòng đủ căn cứ cơ số; dòng nghi khác cơ số và
-    // dòng chỉ còn ở file cũ không vào tổng giờ/trung bình cho tới khi TTKT
-    // xác nhận.
+    // Tổng định mức chỉ cộng dòng đủ căn cứ cơ số; dòng nghi khác cơ số,
+    // dòng chỉ còn ở file cũ và dòng STT cũ của cùng thao tác (đã có dòng
+    // STT mới nhất đại diện) không vào tổng giờ/trung bình.
     const tot = bl
-      .filter((l) => !l.basisSuspect && !l.staleOldFile)
+      .filter((l) => !l.basisSuspect && !l.staleOldFile && !l.superseded)
       .reduce((s, l) => s + l.curSec, 0);
-    const nClean = bl.filter((l) => !l.basisSuspect && !l.staleOldFile).length;
+    const nClean = bl.filter(
+      (l) => !l.basisSuspect && !l.staleOldFile && !l.superseded
+    ).length;
     return {
       brandId: bid,
       brandName: b.name,
@@ -305,9 +335,9 @@ export function computeDashboard(
   });
 
   // Thắt nút chỉ xét dòng còn trong file mới nhất của mã; dòng chỉ còn ở
-  // file cũ không phải định mức hiện tại.
+  // file cũ và dòng STT cũ của cùng thao tác không phải định mức hiện tại.
   const bottlenecks = lines
-    .filter((l) => !l.staleOldFile)
+    .filter((l) => !l.staleOldFile && !l.superseded)
     .sort((a, b) => b.curSec - a.curSec)
     .slice(0, 8);
   const topBottleneck = bottlenecks[0] ?? null;
@@ -332,7 +362,7 @@ export function computeDashboard(
   }
   if (kaizenTop[0]) {
     highlights.push(
-      `Ưu tiên kaizen số 1 theo engine v2.2: “${kaizenTop[0].cong_doan}” (${kaizenTop[0].brand} · ${kaizenTop[0].stage}) — ${kaizenTop[0].suggestion}`
+      `Ưu tiên kaizen số 1 theo engine v2.3: “${kaizenTop[0].cong_doan}” (${kaizenTop[0].brand} · ${kaizenTop[0].stage}) — ${kaizenTop[0].suggestion}`
     );
   }
   if (bestMech && brands.length > 1) {
@@ -343,6 +373,11 @@ export function computeDashboard(
   if (staleOldFileCount > 0) {
     highlights.push(
       `${staleOldFileCount} dòng chỉ còn ở file cũ (tên không còn trong file mới nhất của mã) đã loại khỏi tổng định mức và xếp hạng — chờ TTKT xác nhận còn dùng hay đã thay thế`
+    );
+  }
+  if (supersededCount > 0) {
+    highlights.push(
+      `${supersededCount} dòng STT cũ của cùng thao tác (bản mới đánh số lại STT) đã loại khỏi tổng định mức và xếp hạng — mỗi thao tác chỉ tính một lần theo dòng STT mới nhất`
     );
   }
   if (standardize.length) {
@@ -362,6 +397,7 @@ export function computeDashboard(
       skippedBatchBasis,
       basisSuspect: basisSuspectCount,
       staleOldFile: staleOldFileCount,
+      supersededRenumbered: supersededCount,
       pctManual,
       topBottleneck,
       totalHours,

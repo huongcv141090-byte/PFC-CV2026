@@ -167,12 +167,27 @@ def main():
                         "equip": entry_equip(f),
                     })
 
+    # Ngay file moi nhat cua tung ma hang (dung cho guard v2.2/v2.3 va quy tac
+    # dong don le o file moi nhat duoi day).
+    ma_latest_date = {}
+    for sub in subs.values():
+        k = (sub["brand_id"], sub["ma_hang"])
+        for e in sub["entries"]:
+            if e["date"] > ma_latest_date.get(k, 0):
+                ma_latest_date[k] = e["date"]
+
     feats = []
     skipped_insufficient = 0
     for sub in subs.values():
         entries = sub["entries"]
         numeric = [e for e in entries if e["t"] > 0]
-        if len(numeric) < 2:
+        # Dong chi co 1 gia tri so nhung nam trong file moi nhat cua ma la
+        # dinh muc hien tai (vd SS27 danh so lai STT, ma chi co 1 file SS27
+        # nhu ANKLE 260819): giu lai. Dong don le o file cu thi thieu can cu.
+        single_latest = (
+            len(numeric) == 1
+            and numeric[0]["date"] == ma_latest_date.get((sub["brand_id"], sub["ma_hang"]), 0))
+        if len(numeric) < 2 and not single_latest:
             skipped_insufficient += 1
             continue
         max_date = max(e["date"] for e in numeric)
@@ -223,12 +238,6 @@ def main():
     # the/doi ten/tach buoc: khong tinh vao tong dinh muc va xep hang, chuyen
     # thanh cau hoi TTKT. Cung ten nhung danh so lai STT o file moi thi khong
     # phai dong cu (ten van con trong file moi nhat).
-    ma_latest_date = {}
-    for sub in subs.values():
-        k = (sub["brand_id"], sub["ma_hang"])
-        for e in sub["entries"]:
-            if e["date"] > ma_latest_date.get(k, 0):
-                ma_latest_date[k] = e["date"]
     latest_tens = defaultdict(set)
     for sub in subs.values():
         k = (sub["brand_id"], sub["ma_hang"])
@@ -241,6 +250,21 @@ def main():
             f["latest_date"] < f["ma_latest_date"]
             and norm(f["ten"]) not in latest_tens.get((k[0], k[1], f["stage"]), set()))
     n_stale_old = sum(1 for f in feats if f["stale_old"])
+
+    # ---------- GUARD v2.3: dong bi thay the do ban moi danh so lai STT ----------
+    # Cung (brand, stage, ten, ma_hang) nhung khac STT: dong co latest_date cu
+    # hon la ban cu cua cung mot thao tac (vd SS27 danh so lai STT: Ve sinh
+    # CALF STT87 o file cu -> STT85 o SS27). Guard v2.2 khong bat duoc vi ten
+    # van con trong file moi nhat. Dong cung ten cung ma cung ngay file moi
+    # nhat (thao tac lap o 2 vi tri trong cung file) thi giu ca hai.
+    same_op_latest = {}
+    for f in feats:
+        k = (f["brand_id"], f["stage"], norm(f["ten"]), f["ma_hang"])
+        same_op_latest[k] = max(same_op_latest.get(k, 0), f["latest_date"])
+    for f in feats:
+        k = (f["brand_id"], f["stage"], norm(f["ten"]), f["ma_hang"])
+        f["superseded"] = f["latest_date"] < same_op_latest[k]
+    n_superseded = sum(1 for f in feats if f["superseded"])
 
     # ---------- GUARD v2.1: nghi khac co so theo dong thuan ----------
     def note_sig(f):
@@ -261,6 +285,8 @@ def main():
         f["suspect_reason"] = ""
     by_cons = defaultdict(list)
     for f in feats:
+        # Dong superseded van o lai trong nhom dong thuan: co so cua chung
+        # (vd 5 dong Can luyen kin file CALF cu) van can TTKT xac nhan.
         by_cons[(f["brand_id"], f["stage"], norm(f["ten"]), f["note_sig"])].append(f)
     suspect_groups = []
     for key, grp in by_cons.items():
@@ -337,8 +363,8 @@ def main():
     n_basis_suspect = sum(1 for f in feats if f["basis_suspect"])
 
     # ---------- PATTERN LAYER ----------
-    equipped = [f for f in feats if f["equip"] and not f["stale_old"]]
-    clean_pool = [f for f in feats if not f["stale_old"] and not f["basis_suspect"]]
+    equipped = [f for f in feats if f["equip"] and not f["stale_old"] and not f["superseded"]]
+    clean_pool = [f for f in feats if not f["stale_old"] and not f["basis_suspect"] and not f["superseded"]]
 
     def similar(f, pool, top=5, min_j=0.4, same_brand=None):
         scored = []
@@ -433,7 +459,7 @@ def main():
                     + (f" · ghi chú: {note}" if note else ""))
 
     # 1. Giam lao dong: theo dinh muc hien tai, kem benchmark lien nhan
-    for f in sorted([x for x in feats if not x["basis_suspect"] and not x["stale_old"]],
+    for f in sorted([x for x in feats if not x["basis_suspect"] and not x["stale_old"] and not x["superseded"]],
                     key=lambda x: -(x["nguoi_cur"] * x["t_cur"]))[:12]:
         if f["nguoi_cur"] < 2 or id(f) in improved_keys:
             continue
@@ -455,7 +481,7 @@ def main():
 
     # 2. Thay thu cong bang may
     for f in feats:
-        if f["equip"] or id(f) in improved_keys or f["basis_suspect"] or f["stale_old"]:
+        if f["equip"] or id(f) in improved_keys or f["basis_suspect"] or f["stale_old"] or f["superseded"]:
             continue
         sims = similar(f, equipped, top=3, min_j=0.25)
         if not sims:
@@ -476,7 +502,8 @@ def main():
     for f in feats:
         by_name[(f["brand_id"], f["stage"], norm(f["ten"]))].append(f)
     for key, grp in by_name.items():
-        clean = [g for g in grp if not g["basis_suspect"] and not g["stale_old"]]
+        clean = [g for g in grp if not g["basis_suspect"] and not g["stale_old"] and not g["superseded"]]
+        superseded_grp = [g for g in grp if g["superseded"] and not g["basis_suspect"]]
         suspects = [g for g in grp if g["basis_suspect"]]
         stale_grp = [g for g in grp if g["stale_old"] and not g["basis_suspect"]]
         vals = sorted({round(g["t_cur"], 3) for g in clean})
@@ -504,6 +531,10 @@ def main():
                                f" (file tới {g['latest_date']})"
                                for g in stale_grp[:4])
                    + ") — xem đề xuất Chỉ còn ở file cũ")
+        if superseded_grp:
+            ev += (" · Đã loại "
+                   f"{len(superseded_grp)} dòng STT cũ của cùng thao tác (bản mới đánh số lại STT, "
+                   "đại diện bởi dòng STT mới nhất ở trên)")
         score = mx * len({g["ma_hang"] for g in clean}) * 0.5
         add("CHUAN_HOA_THOI_GIAN", "Chuẩn hóa thời gian", f0, score, SCORE_NOTE_V2,
             "Cùng tên chưa chắc cùng thao tác: xác nhận phạm vi từng dòng STT/mã hàng, dòng nào thật sự cùng thao tác mới chuẩn hóa định mức",
@@ -513,7 +544,7 @@ def main():
 
     # 4. Bat thuong: nhanh/cham bat thuong so voi nhom tuong tu (da loai truong hop da cai tien)
     for f in feats:
-        if id(f) in improved_keys or f["t_cur"] < 30 or f["basis_suspect"] or f["stale_old"]:
+        if id(f) in improved_keys or f["t_cur"] < 30 or f["basis_suspect"] or f["stale_old"] or f["superseded"]:
             continue
         sims = [g for _, g in similar(f, clean_pool, top=10, min_j=0.4, same_brand=True)]
         sims = [g for g in sims if not (norm(g["ten"]) == norm(f["ten"]) and g["stt"] == f["stt"])]
@@ -599,13 +630,16 @@ def main():
 
     out = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "engine": "kaizen-neural-v2.2",
+        "engine": "kaizen-neural-v2.3",
         "methodology": ("Đơn vị phân tích: công đoạn × STT × mã hàng; chỉ số hiện tại từ file "
-                        "định mức mới nhất của từng mã; loại khỏi xếp hạng các dòng thiếu căn cứ số, "
+                        "định mức mới nhất của từng mã (dòng chỉ xuất hiện trong file mới nhất của mã "
+                        "vẫn là định mức hiện tại); loại khỏi xếp hạng các dòng thiếu căn cứ số, "
                         "cơ số tính theo mẻ không khớp, các dòng nghi khác cơ số theo đồng thuận "
-                        "(cùng tên/cùng ghi chú mà lệch ≥3× so với chum ≥3 dòng còn lại), và các dòng "
+                        "(cùng tên/cùng ghi chú mà lệch ≥3× so với chum ≥3 dòng còn lại), các dòng "
                         "chỉ còn ở file cũ (tên không còn trong file mới nhất của mã — số đã bị thay "
-                        "thế/đổi tên/tách bước, chờ TTKT xác nhận). "
+                        "thế/đổi tên/tách bước, chờ TTKT xác nhận), và các dòng STT cũ của cùng một "
+                        "thao tác khi bản mới đánh số lại STT (cùng tên/cùng mã, đại diện bởi dòng "
+                        "STT mới nhất). "
                         "Điểm số từ định mức trong file, chưa đo tại xưởng."),
         "stats": {
             "n_cong_doan": len(feats),
@@ -615,14 +649,16 @@ def main():
             "skipped_batch_basis": skipped_basis,
             "basis_suspect": n_basis_suspect,
             "stale_old_file": n_stale_old,
+            "superseded_renumbered": n_superseded,
         },
         "top_equipment": sorted({e for f in feats for e in f["equip"]})[:40],
         "recommendations": recs,
     }
     json.dump(out, open(OUT, "w", encoding="utf-8"), ensure_ascii=False)
-    print(f"kaizen v2.2: {len(feats)} sub-feats, {len(recs)} recommendations, "
+    print(f"kaizen v2.3: {len(feats)} sub-feats, {len(recs)} recommendations, "
           f"skipped insufficient={skipped_insufficient}, batch-basis={skipped_basis}, "
-          f"basis-suspect={n_basis_suspect}, stale-old={n_stale_old} -> {OUT}")
+          f"basis-suspect={n_basis_suspect}, stale-old={n_stale_old}, "
+          f"superseded-renumbered={n_superseded} -> {OUT}")
 
 
 if __name__ == "__main__":

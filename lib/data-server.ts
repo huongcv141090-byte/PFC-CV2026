@@ -167,6 +167,9 @@ export interface KaizenData {
     equipment_kb_tokens?: number;
     skipped_insufficient_data?: number;
     skipped_batch_basis?: number;
+    basis_suspect?: number;
+    stale_old_file?: number;
+    superseded_renumbered?: number;
   };
   top_equipment: string[];
   recommendations: KaizenRecommendation[];
