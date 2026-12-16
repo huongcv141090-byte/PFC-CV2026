@@ -386,14 +386,25 @@ def main():
     rid = 0
 
     def breakdown(f):
+        # File CALF SS27 co 2 sheet "(sx)" va "(in)" ghi cung mot cong doan
+        # voi cung gia tri: engine da gop khi tinh (trung binh), bang chi tiet
+        # chi hien 1 dong cho moi (file, thoi gian, nguoi) de khong trong
+        # nhu bi cong doi.
         rows = []
+        seen = set()
         for e in sorted(f["latest_entries"], key=lambda x: x["file"]):
-            rows.append({
+            row = {
                 "file": e["file"], "ma_hang": f["ma_hang"],
                 "colors": e["colors"],
                 "thoi_gian": fmt_sec(e["t"]),
                 "nguoi": fmt_num(e["nguoi"]),
-            })
+            }
+            k = (row["file"], row["ma_hang"], tuple(row["colors"]),
+                 row["thoi_gian"], row["nguoi"])
+            if k in seen:
+                continue
+            seen.add(k)
+            rows.append(row)
         return rows[:40]
 
     def add(rtype, type_vi, f, score, score_note, suggestion, evidence,
