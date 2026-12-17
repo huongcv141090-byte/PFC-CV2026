@@ -160,7 +160,7 @@ export default async function LeadershipDashboard() {
                   <span className="text-xs font-semibold text-slate-800 dark:text-slate-200" title={r.cong_doan}>
                     #{r.rank} {r.cong_doan}
                     <span className="ml-1.5 text-[10px] font-normal text-slate-400">
-                      {r.brand} · {r.stage}
+                      {r.brand} · {r.stage} · {r.ma_hang_chinh} · STT {r.stt}
                     </span>
                   </span>
                   <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400 whitespace-nowrap">
@@ -223,7 +223,7 @@ export default async function LeadershipDashboard() {
                     <span className="text-xs text-slate-700 dark:text-slate-300 truncate" title={r.cong_doan}>
                       {r.cong_doan}
                       <span className="ml-1.5 text-[10px] text-slate-400">
-                        {r.brand} · {r.stage}
+                        {r.brand} · {r.stage} · {r.ma_hang_chinh} · STT {r.stt}
                       </span>
                     </span>
                     <span className="text-[11px] font-medium text-sky-700 dark:text-sky-400 whitespace-nowrap">

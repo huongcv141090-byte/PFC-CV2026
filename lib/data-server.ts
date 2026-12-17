@@ -145,6 +145,8 @@ export interface KaizenRecommendation {
   cong_doan: string;
   brand: string;
   stage: string;
+  stt: number;
+  ma_hang_chinh: string;
   score: number;
   score_note: string;
   suggestion: string;
