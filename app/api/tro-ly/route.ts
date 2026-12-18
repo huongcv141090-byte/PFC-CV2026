@@ -145,7 +145,7 @@ async function buildContext(question: string): Promise<string> {
   if (kz && kz.recommendations.length > 0) {
     const top = kz.recommendations.slice(0, 8).map(
       (r) =>
-        `- [${r.type_vi}] "${r.cong_doan}" (${r.brand} · ${r.stage}): ${r.suggestion}. ${r.evidence}`
+        `- [${r.type_vi}] "${r.cong_doan}" (${r.brand} · ${r.stage} · ${r.ma_hang_chinh} · STT ${r.stt}): ${r.suggestion}. ${r.evidence}`
     );
     parts.push(
       `ĐỀ XUẤT KAIZEN HÀNG ĐẦU (tổng ${kz.stats.n_recommendations} đề xuất):\n${top.join("\n")}`

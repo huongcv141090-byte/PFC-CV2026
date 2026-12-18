@@ -90,7 +90,7 @@ export default function KaizenList({
                   {r.type_vi}
                 </span>
                 <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                  {r.brand} · {r.stage}
+                  {r.brand} · {r.stage} · {r.ma_hang_chinh} · STT {r.stt}
                 </span>
               </div>
               <div

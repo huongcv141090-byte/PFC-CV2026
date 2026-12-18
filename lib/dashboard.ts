@@ -362,7 +362,7 @@ export function computeDashboard(
   }
   if (kaizenTop[0]) {
     highlights.push(
-      `Ưu tiên kaizen số 1 theo engine v2.3: “${kaizenTop[0].cong_doan}” (${kaizenTop[0].brand} · ${kaizenTop[0].stage}) — ${kaizenTop[0].suggestion}`
+      `Ưu tiên kaizen số 1 theo engine v2.3: “${kaizenTop[0].cong_doan}” (${kaizenTop[0].brand} · ${kaizenTop[0].stage} · ${kaizenTop[0].ma_hang_chinh} · STT ${kaizenTop[0].stt}) — ${kaizenTop[0].suggestion}`
     );
   }
   if (bestMech && brands.length > 1) {

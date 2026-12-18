@@ -30,7 +30,7 @@ Hãy phân tích chuyên sâu đề xuất cải tiến sau đây. Toàn bộ c�
 THÔNG TIN ĐỀ XUẤT:
 - Loại cải tiến: ${rec.type_vi}
 - Công đoạn: ${rec.cong_doan}
-- Nhãn hàng: ${rec.brand} — Công đoạn sản xuất: ${rec.stage}
+- Nhãn hàng: ${rec.brand} — Công đoạn sản xuất: ${rec.stage} — Mã hàng chính: ${rec.ma_hang_chinh ?? "chưa rõ"} — STT: ${rec.stt ?? "chưa rõ"}
 - Phạm vi dữ liệu: ${rec.n_ghi_nhan} lượt ghi nhận · ${mh ? `các mã hàng: ${mh}` : ""} · ${cl ? `các màu sắc: ${cl}` : ""}
 - Điểm ưu tiên: ${rec.score}
 - Đề xuất: ${rec.suggestion}
