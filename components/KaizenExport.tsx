@@ -1,0 +1,86 @@
+"use client";
+
+import type { KaizenRecommendation } from "@/lib/data-server";
+
+const HEADERS = [
+  "Hạng",
+  "Loại đề xuất",
+  "Công đoạn",
+  "Nhãn hàng",
+  "Công đoạn chính",
+  "Mã hàng",
+  "STT",
+  "Điểm ưu tiên",
+  "Gợi ý cải tiến",
+  "Bằng chứng (định mức trong file, chưa đo tại xưởng)",
+  "Người phụ trách",
+  "Hạn hoàn thành",
+  "Trạng thái",
+];
+
+function cell(v: string | number): string {
+  return `"${String(v).replace(/"/g, '""')}"`;
+}
+
+export function kaizenCsv(recs: KaizenRecommendation[]): string {
+  const rows = [...recs]
+    .sort((a, b) => a.rank - b.rank)
+    .map((r) =>
+      [
+        r.rank,
+        r.type_vi,
+        r.cong_doan,
+        r.brand,
+        r.stage,
+        r.ma_hang_chinh,
+        r.stt,
+        r.score,
+        r.suggestion,
+        r.evidence,
+        "",
+        "",
+        "",
+      ]
+        .map(cell)
+        .join(","),
+    );
+  // BOM để Excel đọc đúng tiếng Việt
+  return "﻿" + [HEADERS.map(cell).join(","), ...rows].join("\r\n");
+}
+
+export default function KaizenExport({
+  recs,
+}: {
+  recs: KaizenRecommendation[];
+}) {
+  function download() {
+    const blob = new Blob([kaizenCsv(recs)], {
+      type: "text/csv;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const d = new Date();
+    const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(
+      d.getDate(),
+    ).padStart(2, "0")}`;
+    a.href = url;
+    a.download = `pfc-kaizen-${stamp}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <button
+        onClick={download}
+        className="rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-sm font-semibold px-4 py-2"
+      >
+        ⬇ Xuất CSV {recs.length} đề xuất (mở bằng Excel)
+      </button>
+      <p className="text-xs text-slate-500 dark:text-slate-400">
+        Kèm 3 cột trống Người phụ trách / Hạn hoàn thành / Trạng thái để giao
+        việc cho TTKT ngay trong file.
+      </p>
+    </div>
+  );
+}

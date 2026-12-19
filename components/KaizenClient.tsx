@@ -7,6 +7,7 @@ import KaizenAiSettingsPanel, {
   type KaizenAiSettings,
 } from "./KaizenAiSettings";
 import KaizenList from "./KaizenList";
+import KaizenExport from "./KaizenExport";
 
 export default function KaizenClient({
   recs,
@@ -22,6 +23,7 @@ export default function KaizenClient({
   return (
     <div className="space-y-4">
       <KaizenAiSettingsPanel onSaved={setSettings} />
+      <KaizenExport recs={recs} />
       <KaizenList recs={recs} aiSettings={settings} />
     </div>
   );
