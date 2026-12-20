@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import type { KaizenRecommendation } from "@/lib/data-server";
 import KaizenAiAnalysis from "./KaizenAiAnalysis";
+import KaizenExport from "./KaizenExport";
 import type { KaizenAiSettings } from "./KaizenAiSettings";
 
 const TYPE_TONE: Record<string, string> = {
@@ -24,20 +25,31 @@ export default function KaizenList({
 }) {
   const [type, setType] = useState("all");
   const [brand, setBrand] = useState("all");
+  const [query, setQuery] = useState("");
 
   const types = useMemo(() => Array.from(new Set(recs.map((r) => r.type_vi))), [recs]);
   const brands = useMemo(() => Array.from(new Set(recs.map((r) => r.brand))), [recs]);
   const maxScore = useMemo(() => Math.max(1, ...recs.map((r) => r.score)), [recs]);
 
-  const filtered = useMemo(
-    () =>
-      recs.filter(
-        (r) =>
-          (type === "all" || r.type_vi === type) &&
-          (brand === "all" || r.brand === brand)
-      ),
-    [recs, type, brand]
-  );
+  const filtered = useMemo(() => {
+    const norm = (v: string) =>
+      v
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d")
+        .replace(/Đ/g, "D")
+        .toLowerCase();
+    const q = norm(query.trim());
+    return recs.filter(
+      (r) =>
+        (type === "all" || r.type_vi === type) &&
+        (brand === "all" || r.brand === brand) &&
+        (!q ||
+          norm(
+            `${r.cong_doan} ${r.ma_hang_chinh} ${r.stage} ${r.suggestion}`
+          ).includes(q))
+    );
+  }, [recs, type, brand, query]);
 
   return (
     <div>
@@ -68,9 +80,19 @@ export default function KaizenList({
             </option>
           ))}
         </select>
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Tìm công đoạn / mã hàng (không cần dấu)…"
+          className="border border-slate-300 dark:border-slate-600 rounded-xl px-3 py-2 text-sm bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-400 min-w-56"
+          aria-label="Tìm công đoạn hoặc mã hàng"
+        />
         <span className="text-xs text-slate-500 dark:text-slate-400 self-center ml-1">
           {filtered.length} đề xuất
         </span>
+      </div>
+      <div className="mb-5">
+        <KaizenExport recs={filtered} total={recs.length} />
       </div>
 
       <div className="space-y-3">
