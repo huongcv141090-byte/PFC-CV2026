@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { KaizenRecommendation } from "@/lib/data-server";
 import KaizenAiAnalysis from "./KaizenAiAnalysis";
 import KaizenExport from "./KaizenExport";
@@ -25,10 +25,32 @@ export default function KaizenList({
 }) {
   const [type, setType] = useState("all");
   const [brand, setBrand] = useState("all");
+  const [stage, setStage] = useState("all");
   const [query, setQuery] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  // Khôi phục bộ lọc từ URL (?brand=JILEON&stage=GÒ&type=...&q=...) để link gửi TTKT mở đúng phần đã lọc
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    if (p.get("type")) setType(p.get("type")!);
+    if (p.get("brand")) setBrand(p.get("brand")!);
+    if (p.get("stage")) setStage(p.get("stage")!);
+    if (p.get("q")) setQuery(p.get("q")!);
+  }, []);
+
+  useEffect(() => {
+    const p = new URLSearchParams();
+    if (type !== "all") p.set("type", type);
+    if (brand !== "all") p.set("brand", brand);
+    if (stage !== "all") p.set("stage", stage);
+    if (query.trim()) p.set("q", query.trim());
+    const qs = p.toString();
+    window.history.replaceState(null, "", qs ? `?${qs}` : window.location.pathname);
+  }, [type, brand, stage, query]);
 
   const types = useMemo(() => Array.from(new Set(recs.map((r) => r.type_vi))), [recs]);
   const brands = useMemo(() => Array.from(new Set(recs.map((r) => r.brand))), [recs]);
+  const stages = useMemo(() => Array.from(new Set(recs.map((r) => r.stage))), [recs]);
   const maxScore = useMemo(() => Math.max(1, ...recs.map((r) => r.score)), [recs]);
 
   const filtered = useMemo(() => {
@@ -44,12 +66,13 @@ export default function KaizenList({
       (r) =>
         (type === "all" || r.type_vi === type) &&
         (brand === "all" || r.brand === brand) &&
+        (stage === "all" || r.stage === stage) &&
         (!q ||
           norm(
             `${r.cong_doan} ${r.ma_hang_chinh} ${r.stage} ${r.suggestion}`
           ).includes(q))
     );
-  }, [recs, type, brand, query]);
+  }, [recs, type, brand, stage, query]);
 
   return (
     <div>
@@ -80,6 +103,19 @@ export default function KaizenList({
             </option>
           ))}
         </select>
+        <select
+          value={stage}
+          onChange={(e) => setStage(e.target.value)}
+          className="border border-slate-300 dark:border-slate-600 rounded-xl px-3 py-2 text-sm bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-400"
+          aria-label="Công đoạn chính"
+        >
+          <option value="all">Tất cả công đoạn chính</option>
+          {stages.map((st) => (
+            <option key={st} value={st}>
+              {st} ({recs.filter((r) => r.stage === st).length})
+            </option>
+          ))}
+        </select>
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -90,6 +126,17 @@ export default function KaizenList({
         <span className="text-xs text-slate-500 dark:text-slate-400 self-center ml-1">
           {filtered.length} đề xuất
         </span>
+        <button
+          type="button"
+          onClick={async () => {
+            await navigator.clipboard.writeText(window.location.href);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+          }}
+          className="text-xs font-semibold px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800"
+        >
+          {copied ? "✓ Đã sao chép link" : "🔗 Sao chép link bộ lọc"}
+        </button>
       </div>
       <div className="mb-5">
         <KaizenExport recs={filtered} total={recs.length} />
