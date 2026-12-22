@@ -27,15 +27,23 @@ export default function KaizenList({
   const [brand, setBrand] = useState("all");
   const [stage, setStage] = useState("all");
   const [query, setQuery] = useState("");
+  const [top, setTop] = useState("all");
   const [copied, setCopied] = useState(false);
 
-  // Khôi phục bộ lọc từ URL (?brand=JILEON&stage=GÒ&type=...&q=...) để link gửi TTKT mở đúng phần đã lọc
+  const types = useMemo(() => Array.from(new Set(recs.map((r) => r.type_vi))), [recs]);
+  const brands = useMemo(() => Array.from(new Set(recs.map((r) => r.brand))), [recs]);
+  const stages = useMemo(() => Array.from(new Set(recs.map((r) => r.stage))), [recs]);
+
+  // Khôi phục bộ lọc từ URL (?brand=JILEON&stage=GÒ&type=...&q=...&top=20) để link gửi TTKT mở đúng phần đã lọc.
+  // Chỉ nhận giá trị có thật trong dữ liệu — link gõ sai không làm trang trống trơn khó hiểu.
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
-    if (p.get("type")) setType(p.get("type")!);
-    if (p.get("brand")) setBrand(p.get("brand")!);
-    if (p.get("stage")) setStage(p.get("stage")!);
+    if (p.get("type") && types.includes(p.get("type")!)) setType(p.get("type")!);
+    if (p.get("brand") && brands.includes(p.get("brand")!)) setBrand(p.get("brand")!);
+    if (p.get("stage") && stages.includes(p.get("stage")!)) setStage(p.get("stage")!);
     if (p.get("q")) setQuery(p.get("q")!);
+    if (p.get("top") && ["10", "20", "50"].includes(p.get("top")!)) setTop(p.get("top")!);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -44,13 +52,10 @@ export default function KaizenList({
     if (brand !== "all") p.set("brand", brand);
     if (stage !== "all") p.set("stage", stage);
     if (query.trim()) p.set("q", query.trim());
+    if (top !== "all") p.set("top", top);
     const qs = p.toString();
     window.history.replaceState(null, "", qs ? `?${qs}` : window.location.pathname);
-  }, [type, brand, stage, query]);
-
-  const types = useMemo(() => Array.from(new Set(recs.map((r) => r.type_vi))), [recs]);
-  const brands = useMemo(() => Array.from(new Set(recs.map((r) => r.brand))), [recs]);
-  const stages = useMemo(() => Array.from(new Set(recs.map((r) => r.stage))), [recs]);
+  }, [type, brand, stage, query, top]);
   const maxScore = useMemo(() => Math.max(1, ...recs.map((r) => r.score)), [recs]);
 
   const filtered = useMemo(() => {
@@ -73,6 +78,15 @@ export default function KaizenList({
           ).includes(q))
     );
   }, [recs, type, brand, stage, query]);
+
+  // Top ưu tiên trong phần đã lọc (recs đã xếp theo hạng): giao việc TTKT theo đợt 10/20/50 thay vì cả trăm đề xuất
+  const shown = useMemo(
+    () =>
+      top === "all"
+        ? filtered
+        : [...filtered].sort((a, b) => a.rank - b.rank).slice(0, Number(top)),
+    [filtered, top]
+  );
 
   return (
     <div>
@@ -123,8 +137,21 @@ export default function KaizenList({
           className="border border-slate-300 dark:border-slate-600 rounded-xl px-3 py-2 text-sm bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-400 min-w-56"
           aria-label="Tìm công đoạn hoặc mã hàng"
         />
+        <select
+          value={top}
+          onChange={(e) => setTop(e.target.value)}
+          className="border border-slate-300 dark:border-slate-600 rounded-xl px-3 py-2 text-sm bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-400"
+          aria-label="Số đề xuất ưu tiên nhất hiển thị"
+        >
+          <option value="all">Tất cả hạng</option>
+          <option value="10">Top 10 ưu tiên</option>
+          <option value="20">Top 20 ưu tiên</option>
+          <option value="50">Top 50 ưu tiên</option>
+        </select>
         <span className="text-xs text-slate-500 dark:text-slate-400 self-center ml-1">
-          {filtered.length} đề xuất
+          {top === "all"
+            ? `${filtered.length} đề xuất`
+            : `Hiện ${shown.length}/${filtered.length} đề xuất (top ${top})`}
         </span>
         <button
           type="button"
@@ -139,11 +166,11 @@ export default function KaizenList({
         </button>
       </div>
       <div className="mb-5">
-        <KaizenExport recs={filtered} total={recs.length} />
+        <KaizenExport recs={shown} total={recs.length} />
       </div>
 
       <div className="space-y-3">
-        {filtered.map((r) => (
+        {shown.map((r) => (
           <article
             key={r.id}
             className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 p-4 shadow-sm"
