@@ -25,6 +25,7 @@ export default function KaizenList({
 }) {
   const [type, setType] = useState("all");
   const [brand, setBrand] = useState("all");
+  const [model, setModel] = useState("all");
   const [stage, setStage] = useState("all");
   const [query, setQuery] = useState("");
   const [top, setTop] = useState("all");
@@ -32,14 +33,16 @@ export default function KaizenList({
 
   const types = useMemo(() => Array.from(new Set(recs.map((r) => r.type_vi))), [recs]);
   const brands = useMemo(() => Array.from(new Set(recs.map((r) => r.brand))), [recs]);
+  const models = useMemo(() => Array.from(new Set(recs.map((r) => r.ma_hang_chinh))), [recs]);
   const stages = useMemo(() => Array.from(new Set(recs.map((r) => r.stage))), [recs]);
 
-  // Khôi phục bộ lọc từ URL (?brand=JILEON&stage=GÒ&type=...&q=...&top=20) để link gửi TTKT mở đúng phần đã lọc.
+  // Khôi phục bộ lọc từ URL (?brand=JILEON&ma=...&stage=GÒ&type=...&q=...&top=20) để link gửi TTKT mở đúng phần đã lọc.
   // Chỉ nhận giá trị có thật trong dữ liệu — link gõ sai không làm trang trống trơn khó hiểu.
   useEffect(() => {
     const p = new URLSearchParams(window.location.search);
     if (p.get("type") && types.includes(p.get("type")!)) setType(p.get("type")!);
     if (p.get("brand") && brands.includes(p.get("brand")!)) setBrand(p.get("brand")!);
+    if (p.get("ma") && models.includes(p.get("ma")!)) setModel(p.get("ma")!);
     if (p.get("stage") && stages.includes(p.get("stage")!)) setStage(p.get("stage")!);
     if (p.get("q")) setQuery(p.get("q")!);
     if (p.get("top") && ["10", "20", "50"].includes(p.get("top")!)) setTop(p.get("top")!);
@@ -50,12 +53,13 @@ export default function KaizenList({
     const p = new URLSearchParams();
     if (type !== "all") p.set("type", type);
     if (brand !== "all") p.set("brand", brand);
+    if (model !== "all") p.set("ma", model);
     if (stage !== "all") p.set("stage", stage);
     if (query.trim()) p.set("q", query.trim());
     if (top !== "all") p.set("top", top);
     const qs = p.toString();
     window.history.replaceState(null, "", qs ? `?${qs}` : window.location.pathname);
-  }, [type, brand, stage, query, top]);
+  }, [type, brand, model, stage, query, top]);
   const maxScore = useMemo(() => Math.max(1, ...recs.map((r) => r.score)), [recs]);
 
   const filtered = useMemo(() => {
@@ -71,13 +75,14 @@ export default function KaizenList({
       (r) =>
         (type === "all" || r.type_vi === type) &&
         (brand === "all" || r.brand === brand) &&
+        (model === "all" || r.ma_hang_chinh === model) &&
         (stage === "all" || r.stage === stage) &&
         (!q ||
           norm(
             `${r.cong_doan} ${r.ma_hang_chinh} ${r.stage} ${r.suggestion}`
           ).includes(q))
     );
-  }, [recs, type, brand, stage, query]);
+  }, [recs, type, brand, model, stage, query]);
 
   // Top ưu tiên trong phần đã lọc (recs đã xếp theo hạng): giao việc TTKT theo đợt 10/20/50 thay vì cả trăm đề xuất
   const shown = useMemo(
@@ -114,6 +119,19 @@ export default function KaizenList({
           {brands.map((b) => (
             <option key={b} value={b}>
               {b}
+            </option>
+          ))}
+        </select>
+        <select
+          value={model}
+          onChange={(e) => setModel(e.target.value)}
+          className="border border-slate-300 dark:border-slate-600 rounded-xl px-3 py-2 text-sm bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-400"
+          aria-label="Mã hàng"
+        >
+          <option value="all">Tất cả mã hàng</option>
+          {models.map((m) => (
+            <option key={m} value={m}>
+              {m} ({recs.filter((r) => r.ma_hang_chinh === m).length})
             </option>
           ))}
         </select>
