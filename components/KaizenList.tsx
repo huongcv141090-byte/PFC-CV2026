@@ -79,7 +79,7 @@ export default function KaizenList({
         (stage === "all" || r.stage === stage) &&
         (!q ||
           norm(
-            `${r.cong_doan} ${r.ma_hang_chinh} ${r.stage} ${r.suggestion}`
+            `${r.cong_doan} ${r.ma_hang_chinh} ${r.stage} ${r.brand} ${r.type_vi} STT ${r.stt} ${r.ref_equipment.join(" ")} ${r.suggestion}`
           ).includes(q))
     );
   }, [recs, type, brand, model, stage, query]);
@@ -92,6 +92,17 @@ export default function KaizenList({
         : [...filtered].sort((a, b) => a.rank - b.rank).slice(0, Number(top)),
     [filtered, top]
   );
+
+  const hasActiveFilter =
+    type !== "all" || brand !== "all" || model !== "all" || stage !== "all" || query.trim() !== "" || top !== "all";
+  const resetFilters = () => {
+    setType("all");
+    setBrand("all");
+    setModel("all");
+    setStage("all");
+    setQuery("");
+    setTop("all");
+  };
 
   return (
     <div>
@@ -115,10 +126,10 @@ export default function KaizenList({
           className="border border-slate-300 dark:border-slate-600 rounded-xl px-3 py-2 text-sm bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-400"
           aria-label="Nhãn hàng"
         >
-          <option value="all">Tất cả nhãn hàng</option>
+          <option value="all">Tất cả nhãn hàng ({recs.length})</option>
           {brands.map((b) => (
             <option key={b} value={b}>
-              {b}
+              {b} ({recs.filter((r) => r.brand === b).length})
             </option>
           ))}
         </select>
@@ -151,9 +162,9 @@ export default function KaizenList({
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Tìm công đoạn / mã hàng (không cần dấu)…"
+          placeholder="Tìm công đoạn / mã / nhãn hàng / STT (không cần dấu)…"
           className="border border-slate-300 dark:border-slate-600 rounded-xl px-3 py-2 text-sm bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-400 min-w-56"
-          aria-label="Tìm công đoạn hoặc mã hàng"
+          aria-label="Tìm công đoạn, mã hàng, nhãn hàng hoặc STT"
         />
         <select
           value={top}
@@ -182,6 +193,15 @@ export default function KaizenList({
         >
           {copied ? "✓ Đã sao chép link" : "🔗 Sao chép link bộ lọc"}
         </button>
+        {hasActiveFilter && (
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="text-xs font-semibold px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            ✕ Xóa bộ lọc
+          </button>
+        )}
       </div>
       <div className="mb-5">
         <KaizenExport recs={shown} total={recs.length} />
@@ -298,9 +318,18 @@ export default function KaizenList({
           </article>
         ))}
         {filtered.length === 0 && (
-          <p className="text-sm text-slate-500 dark:text-slate-400 py-10 text-center">
-            Không có đề xuất nào khớp bộ lọc.
-          </p>
+          <div className="py-10 text-center">
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Không có đề xuất nào khớp bộ lọc.
+            </p>
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="mt-3 text-xs font-semibold px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              ✕ Xóa bộ lọc, xem tất cả {recs.length} đề xuất
+            </button>
+          </div>
         )}
       </div>
     </div>
