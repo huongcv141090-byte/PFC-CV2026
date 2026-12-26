@@ -4,6 +4,7 @@ import type { KaizenRecommendation } from "@/lib/data-server";
 
 const HEADERS = [
   "Hạng",
+  "Mã đề xuất (bền vững, không đổi khi xếp hạng lại)",
   "Loại đề xuất",
   "Công đoạn",
   "Nhãn hàng",
@@ -28,6 +29,7 @@ export function kaizenCsv(recs: KaizenRecommendation[]): string {
     .map((r) =>
       [
         r.rank,
+        r.id,
         r.type_vi,
         r.cong_doan,
         r.brand,

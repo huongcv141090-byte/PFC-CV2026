@@ -30,8 +30,10 @@ export default function KaizenList({
   const [query, setQuery] = useState("");
   const [top, setTop] = useState("all");
   const [copied, setCopied] = useState(false);
-  // Chọn tay từng đề xuất để giao việc (theo hạng): lọc/Top là theo nhóm, họp giao việc thường chốt lẻ từng mục
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  // Chọn tay từng đề xuất để giao việc: lọc/Top là theo nhóm, họp giao việc thường chốt lẻ từng mục.
+  // Khóa theo MÃ đề xuất bền vững (không theo hạng): hạng đổi mỗi lần đồng bộ Drive/xếp hạng lại,
+  // link chon= gửi TTKT phải trỏ đúng đề xuất đã chốt.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [onlySelected, setOnlySelected] = useState(false);
 
   const types = useMemo(() => Array.from(new Set(recs.map((r) => r.type_vi))), [recs]);
@@ -50,12 +52,15 @@ export default function KaizenList({
     if (p.get("q")) setQuery(p.get("q")!);
     if (p.get("top") && ["10", "20", "50"].includes(p.get("top")!)) setTop(p.get("top")!);
     if (p.get("chon")) {
-      const ranks = new Set(recs.map((r) => r.rank));
+      const byId = new Map(recs.map((r) => [r.id, r.id]));
+      const byRank = new Map(recs.map((r) => [String(r.rank), r.id]));
+      // Link mới: chon=kz-837ce144,… (mã bền vững). Link cũ dạng chon=1,4,8 (theo hạng) vẫn mở được.
       const picked = p
         .get("chon")!
         .split(",")
-        .map((v) => Number(v.trim()))
-        .filter((v) => ranks.has(v));
+        .map((v) => v.trim())
+        .map((v) => byId.get(v) ?? byRank.get(v))
+        .filter((v): v is string => Boolean(v));
       if (picked.length > 0) setSelected(new Set(picked));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -69,7 +74,7 @@ export default function KaizenList({
     if (stage !== "all") p.set("stage", stage);
     if (query.trim()) p.set("q", query.trim());
     if (top !== "all") p.set("top", top);
-    if (selected.size > 0) p.set("chon", Array.from(selected).sort((a, b) => a - b).join(","));
+    if (selected.size > 0) p.set("chon", Array.from(selected).join(","));
     const qs = p.toString();
     window.history.replaceState(null, "", qs ? `?${qs}` : window.location.pathname);
   }, [type, brand, model, stage, query, top, selected]);
@@ -86,7 +91,7 @@ export default function KaizenList({
     const q = norm(query.trim());
     return recs.filter(
       (r) =>
-        (!onlySelected || selected.has(r.rank)) &&
+        (!onlySelected || selected.has(r.id)) &&
         (type === "all" || r.type_vi === type) &&
         (brand === "all" || r.brand === brand) &&
         (model === "all" || r.ma_hang_chinh === model) &&
@@ -118,16 +123,16 @@ export default function KaizenList({
     setTop("all");
     setOnlySelected(false);
   };
-  const toggleSelected = (rank: number) =>
+  const toggleSelected = (id: string) =>
     setSelected((prev) => {
       const next = new Set(prev);
-      if (next.has(rank)) next.delete(rank);
-      else next.add(rank);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       if (next.size === 0) setOnlySelected(false);
       return next;
     });
   const selectedRecs = useMemo(
-    () => recs.filter((r) => selected.has(r.rank)).sort((a, b) => a.rank - b.rank),
+    () => recs.filter((r) => selected.has(r.id)).sort((a, b) => a.rank - b.rank),
     [recs, selected]
   );
 
@@ -238,7 +243,7 @@ export default function KaizenList({
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-bold text-amber-800 dark:text-amber-300">
               ☑ Đã chọn {selected.size} đề xuất (hạng{" "}
-              {Array.from(selected).sort((a, b) => a - b).join(", ")})
+              {selectedRecs.map((r) => r.rank).join(", ")})
             </span>
             <button
               type="button"
@@ -272,7 +277,7 @@ export default function KaizenList({
           <article
             key={r.id}
             className={`bg-white dark:bg-slate-900 rounded-xl border p-4 shadow-sm ${
-              selected.has(r.rank)
+              selected.has(r.id)
                 ? "border-amber-400 dark:border-amber-600 ring-1 ring-amber-300 dark:ring-amber-800"
                 : "border-slate-200 dark:border-slate-700"
             }`}
@@ -285,8 +290,8 @@ export default function KaizenList({
                 >
                   <input
                     type="checkbox"
-                    checked={selected.has(r.rank)}
-                    onChange={() => toggleSelected(r.rank)}
+                    checked={selected.has(r.id)}
+                    onChange={() => toggleSelected(r.id)}
                     className="h-4 w-4 accent-amber-500"
                     aria-label={`Chọn đề xuất hạng ${r.rank} để giao việc`}
                   />
@@ -294,6 +299,12 @@ export default function KaizenList({
                 </label>
                 <span className="text-xs font-bold text-slate-400 dark:text-slate-500 tabular-nums">
                   #{r.rank}
+                </span>
+                <span
+                  className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums"
+                  title="Mã đề xuất bền vững — không đổi khi xếp hạng lại, dùng để đối chiếu link giao việc và file CSV"
+                >
+                  {r.id}
                 </span>
                 <span
                   className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${TYPE_TONE[r.type] ?? "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"}`}

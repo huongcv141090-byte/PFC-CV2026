@@ -36,6 +36,7 @@ hoa; thay vao do thanh de xuat "Nghi khac co so" de TTKT xac nhan/sua
 file. Gia tri <1s (0,25-0,53s) deu gan ghi chu kg/doi voi ti le ~13-20
 giay/kg -> co so theo doi, khong phai theo me.
 """
+import hashlib
 import json
 import os
 import re
@@ -383,7 +384,6 @@ def main():
 
     # ---------- OUTPUT LAYER ----------
     recs = []
-    rid = 0
 
     def breakdown(f):
         # File CALF SS27 co 2 sheet "(sx)" va "(in)" ghi cung mot cong doan
@@ -409,10 +409,16 @@ def main():
 
     def add(rtype, type_vi, f, score, score_note, suggestion, evidence,
             ref_equip=None, ma_list=None, color_list=None, bd=None):
-        nonlocal rid
-        rid += 1
+        # Ma de xuat BEN VUNG theo khoa tu nhien (cung khoa gop trung o duoi):
+        # hang va so thu tu sinh lai moi lan dong bo Drive, khoa nay khong doi
+        # khi xep hang lai — link chon= gui TTKT va CSV giao viec khong tro
+        # sang de xuat khac sau khi du lieu cap nhat.
+        stable_key = "|".join([
+            rtype, f["brand"], f["stage"], norm(f["ten"]), str(f.get("stt")),
+        ])
+        rec_id = "kz-" + hashlib.sha1(stable_key.encode("utf-8")).hexdigest()[:8]
         recs.append({
-            "id": f"kz-{rid:04d}", "type": rtype, "type_vi": type_vi,
+            "id": rec_id, "type": rtype, "type_vi": type_vi,
             "cong_doan": f["ten"], "brand": f["brand"], "stage": f["stage"],
             "stt": f.get("stt"), "ma_hang_chinh": f.get("ma_hang"),
             "score": round(score, 1), "score_note": score_note,
