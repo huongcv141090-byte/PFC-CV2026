@@ -30,6 +30,9 @@ export default function KaizenList({
   const [query, setQuery] = useState("");
   const [top, setTop] = useState("all");
   const [copied, setCopied] = useState(false);
+  // Chọn tay từng đề xuất để giao việc (theo hạng): lọc/Top là theo nhóm, họp giao việc thường chốt lẻ từng mục
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [onlySelected, setOnlySelected] = useState(false);
 
   const types = useMemo(() => Array.from(new Set(recs.map((r) => r.type_vi))), [recs]);
   const brands = useMemo(() => Array.from(new Set(recs.map((r) => r.brand))), [recs]);
@@ -46,6 +49,15 @@ export default function KaizenList({
     if (p.get("stage") && stages.includes(p.get("stage")!)) setStage(p.get("stage")!);
     if (p.get("q")) setQuery(p.get("q")!);
     if (p.get("top") && ["10", "20", "50"].includes(p.get("top")!)) setTop(p.get("top")!);
+    if (p.get("chon")) {
+      const ranks = new Set(recs.map((r) => r.rank));
+      const picked = p
+        .get("chon")!
+        .split(",")
+        .map((v) => Number(v.trim()))
+        .filter((v) => ranks.has(v));
+      if (picked.length > 0) setSelected(new Set(picked));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -57,9 +69,10 @@ export default function KaizenList({
     if (stage !== "all") p.set("stage", stage);
     if (query.trim()) p.set("q", query.trim());
     if (top !== "all") p.set("top", top);
+    if (selected.size > 0) p.set("chon", Array.from(selected).sort((a, b) => a - b).join(","));
     const qs = p.toString();
     window.history.replaceState(null, "", qs ? `?${qs}` : window.location.pathname);
-  }, [type, brand, model, stage, query, top]);
+  }, [type, brand, model, stage, query, top, selected]);
   const maxScore = useMemo(() => Math.max(1, ...recs.map((r) => r.score)), [recs]);
 
   const filtered = useMemo(() => {
@@ -73,6 +86,7 @@ export default function KaizenList({
     const q = norm(query.trim());
     return recs.filter(
       (r) =>
+        (!onlySelected || selected.has(r.rank)) &&
         (type === "all" || r.type_vi === type) &&
         (brand === "all" || r.brand === brand) &&
         (model === "all" || r.ma_hang_chinh === model) &&
@@ -82,7 +96,7 @@ export default function KaizenList({
             `${r.cong_doan} ${r.ma_hang_chinh} ${r.stage} ${r.brand} ${r.type_vi} STT ${r.stt} ${r.ref_equipment.join(" ")} ${r.suggestion}`
           ).includes(q))
     );
-  }, [recs, type, brand, model, stage, query]);
+  }, [recs, type, brand, model, stage, query, onlySelected, selected]);
 
   // Top ưu tiên trong phần đã lọc (recs đã xếp theo hạng): giao việc TTKT theo đợt 10/20/50 thay vì cả trăm đề xuất
   const shown = useMemo(
@@ -102,7 +116,20 @@ export default function KaizenList({
     setStage("all");
     setQuery("");
     setTop("all");
+    setOnlySelected(false);
   };
+  const toggleSelected = (rank: number) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(rank)) next.delete(rank);
+      else next.add(rank);
+      if (next.size === 0) setOnlySelected(false);
+      return next;
+    });
+  const selectedRecs = useMemo(
+    () => recs.filter((r) => selected.has(r.rank)).sort((a, b) => a.rank - b.rank),
+    [recs, selected]
+  );
 
   return (
     <div>
@@ -206,15 +233,65 @@ export default function KaizenList({
       <div className="mb-5">
         <KaizenExport recs={shown} total={recs.length} />
       </div>
+      {selected.size > 0 && (
+        <div className="mb-5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-bold text-amber-800 dark:text-amber-300">
+              ☑ Đã chọn {selected.size} đề xuất (hạng{" "}
+              {Array.from(selected).sort((a, b) => a - b).join(", ")})
+            </span>
+            <button
+              type="button"
+              onClick={() => setOnlySelected((v) => !v)}
+              className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900"
+            >
+              {onlySelected ? "Xem lại tất cả" : "Chỉ xem phần đã chọn"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelected(new Set());
+                setOnlySelected(false);
+              }}
+              className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900"
+            >
+              ✕ Bỏ chọn hết
+            </button>
+          </div>
+          <KaizenExport
+            recs={selectedRecs}
+            label={`Xuất CSV ${selected.size} đề xuất đã chọn (mở bằng Excel)`}
+            note="Chỉ xuất đúng các đề xuất đã tích chọn, kèm 3 cột trống Người phụ trách / Hạn hoàn thành / Trạng thái. Phần đã chọn cũng nằm trên đường link (chon=…) nên bấm Sao chép link bộ lọc là gửi được cả phần chọn cho TTKT."
+            suffix="-da-chon"
+          />
+        </div>
+      )}
 
       <div className="space-y-3">
         {shown.map((r) => (
           <article
             key={r.id}
-            className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 p-4 shadow-sm"
+            className={`bg-white dark:bg-slate-900 rounded-xl border p-4 shadow-sm ${
+              selected.has(r.rank)
+                ? "border-amber-400 dark:border-amber-600 ring-1 ring-amber-300 dark:ring-amber-800"
+                : "border-slate-200 dark:border-slate-700"
+            }`}
           >
             <div className="flex items-start justify-between gap-3 mb-2">
               <div className="flex items-center gap-2 flex-wrap">
+                <label
+                  className="flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 cursor-pointer select-none"
+                  title="Tích để chọn đề xuất này giao việc cho TTKT"
+                >
+                  <input
+                    type="checkbox"
+                    checked={selected.has(r.rank)}
+                    onChange={() => toggleSelected(r.rank)}
+                    className="h-4 w-4 accent-amber-500"
+                    aria-label={`Chọn đề xuất hạng ${r.rank} để giao việc`}
+                  />
+                  Chọn
+                </label>
                 <span className="text-xs font-bold text-slate-400 dark:text-slate-500 tabular-nums">
                   #{r.rank}
                 </span>

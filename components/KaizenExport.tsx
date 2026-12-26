@@ -51,9 +51,15 @@ export function kaizenCsv(recs: KaizenRecommendation[]): string {
 export default function KaizenExport({
   recs,
   total,
+  label,
+  note,
+  suffix,
 }: {
   recs: KaizenRecommendation[];
   total?: number;
+  label?: string;
+  note?: string;
+  suffix?: string;
 }) {
   const isFiltered = total !== undefined && recs.length < total;
   function download() {
@@ -67,7 +73,7 @@ export default function KaizenExport({
       d.getDate(),
     ).padStart(2, "0")}`;
     a.href = url;
-    a.download = `pfc-kaizen-${stamp}${isFiltered ? "-da-loc" : ""}.csv`;
+    a.download = `pfc-kaizen-${stamp}${suffix ?? (isFiltered ? "-da-loc" : "")}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -78,12 +84,11 @@ export default function KaizenExport({
         onClick={download}
         className="rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-sm font-semibold px-4 py-2"
       >
-        ⬇ Xuất CSV {recs.length} đề xuất{isFiltered ? " đang lọc" : ""} (mở
-        bằng Excel)
+        ⬇ {label ?? `Xuất CSV ${recs.length} đề xuất${isFiltered ? " đang lọc" : ""} (mở bằng Excel)`}
       </button>
       <p className="text-xs text-slate-500 dark:text-slate-400">
-        Xuất đúng phần đang lọc/tìm ở trên. Kèm 3 cột trống Người phụ trách /
-        Hạn hoàn thành / Trạng thái để giao việc cho TTKT ngay trong file.
+        {note ??
+          "Xuất đúng phần đang lọc/tìm ở trên. Kèm 3 cột trống Người phụ trách / Hạn hoàn thành / Trạng thái để giao việc cho TTKT ngay trong file."}
       </p>
     </div>
   );
