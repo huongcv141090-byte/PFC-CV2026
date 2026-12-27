@@ -98,7 +98,7 @@ export default function KaizenList({
         (stage === "all" || r.stage === stage) &&
         (!q ||
           norm(
-            `${r.cong_doan} ${r.ma_hang_chinh} ${r.stage} ${r.brand} ${r.type_vi} STT ${r.stt} ${r.ref_equipment.join(" ")} ${r.suggestion}`
+            `${r.id} ${r.cong_doan} ${r.ma_hang_chinh} ${r.stage} ${r.brand} ${r.type_vi} STT ${r.stt} ${r.ref_equipment.join(" ")} ${r.suggestion}`
           ).includes(q))
     );
   }, [recs, type, brand, model, stage, query, onlySelected, selected]);
@@ -135,6 +135,17 @@ export default function KaizenList({
     () => recs.filter((r) => selected.has(r.id)).sort((a, b) => a.rank - b.rank),
     [recs, selected]
   );
+  // Chọn hàng loạt phần đang hiện: lọc + Top 20 xong trước đây vẫn phải tích tay 20 thẻ.
+  // Nút cộng dồn vào phần đã chọn (không xóa phần chọn ngoài bộ lọc); đã chọn hết phần đang hiện thì nút thành bỏ chọn phần đó.
+  const allShownSelected = shown.length > 0 && shown.every((r) => selected.has(r.id));
+  const toggleShownSelected = () =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allShownSelected) shown.forEach((r) => next.delete(r.id));
+      else shown.forEach((r) => next.add(r.id));
+      if (next.size === 0) setOnlySelected(false);
+      return next;
+    });
 
   return (
     <div>
@@ -194,7 +205,7 @@ export default function KaizenList({
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Tìm công đoạn / mã / nhãn hàng / STT (không cần dấu)…"
+          placeholder="Tìm công đoạn / mã hàng / mã đề xuất kz-… / STT (không cần dấu)…"
           className="border border-slate-300 dark:border-slate-600 rounded-xl px-3 py-2 text-sm bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-400 min-w-56"
           aria-label="Tìm công đoạn, mã hàng, nhãn hàng hoặc STT"
         />
@@ -225,6 +236,18 @@ export default function KaizenList({
         >
           {copied ? "✓ Đã sao chép link" : "🔗 Sao chép link bộ lọc"}
         </button>
+        {shown.length > 0 && (
+          <button
+            type="button"
+            onClick={toggleShownSelected}
+            className="text-xs font-semibold px-3 py-2 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/70"
+            title="Cộng dồn phần đang hiện vào danh sách đã chọn để giao việc, không xóa phần đã chọn ngoài bộ lọc"
+          >
+            {allShownSelected
+              ? `☐ Bỏ chọn ${shown.length} đề xuất đang hiện`
+              : `☑ Chọn tất cả ${shown.length} đề xuất đang hiện`}
+          </button>
+        )}
         {hasActiveFilter && (
           <button
             type="button"
