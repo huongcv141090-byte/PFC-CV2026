@@ -61,7 +61,13 @@ export default function KaizenList({
         .map((v) => v.trim())
         .map((v) => byId.get(v) ?? byRank.get(v))
         .filter((v): v is string => Boolean(v));
-      if (picked.length > 0) setSelected(new Set(picked));
+      if (picked.length > 0) {
+        setSelected(new Set(picked));
+        // Link giao việc phải mở đúng phần đã chốt, không bắt TTKT tự tìm nút lọc lại.
+        // chi=tat-ca là người gửi chủ động muốn hiện cả danh sách; link cũ không có chi
+        // cũng mở thẳng phần đã chọn. Nút "Xem lại tất cả" vẫn đổi được ngay trên trang.
+        if (p.get("chi") !== "tat-ca") setOnlySelected(true);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -74,10 +80,14 @@ export default function KaizenList({
     if (stage !== "all") p.set("stage", stage);
     if (query.trim()) p.set("q", query.trim());
     if (top !== "all") p.set("top", top);
-    if (selected.size > 0) p.set("chon", Array.from(selected).join(","));
+    if (selected.size > 0) {
+      p.set("chon", Array.from(selected).join(","));
+      // Ghi rõ người gửi đang xem phần đã chọn hay cả danh sách, để link mở lại đúng khung cảnh đó.
+      p.set("chi", onlySelected ? "da-chon" : "tat-ca");
+    }
     const qs = p.toString();
     window.history.replaceState(null, "", qs ? `?${qs}` : window.location.pathname);
-  }, [type, brand, model, stage, query, top, selected]);
+  }, [type, brand, model, stage, query, top, selected, onlySelected]);
   const maxScore = useMemo(() => Math.max(1, ...recs.map((r) => r.score)), [recs]);
 
   const filtered = useMemo(() => {
@@ -266,7 +276,14 @@ export default function KaizenList({
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-bold text-amber-800 dark:text-amber-300">
               ☑ Đã chọn {selected.size} đề xuất (hạng{" "}
-              {selectedRecs.map((r) => r.rank).join(", ")})
+              {selectedRecs
+                .slice(0, 20)
+                .map((r) => r.rank)
+                .join(", ")}
+              {selectedRecs.length > 20
+                ? ` … và ${selectedRecs.length - 20} hạng nữa`
+                : ""}
+              )
             </span>
             <button
               type="button"
@@ -289,7 +306,7 @@ export default function KaizenList({
           <KaizenExport
             recs={selectedRecs}
             label={`Xuất CSV ${selected.size} đề xuất đã chọn (mở bằng Excel)`}
-            note="Chỉ xuất đúng các đề xuất đã tích chọn, kèm 3 cột trống Người phụ trách / Hạn hoàn thành / Trạng thái. Phần đã chọn cũng nằm trên đường link (chon=…) nên bấm Sao chép link bộ lọc là gửi được cả phần chọn cho TTKT."
+            note="Chỉ xuất đúng các đề xuất đã tích chọn, kèm 3 cột trống Người phụ trách / Hạn hoàn thành / Trạng thái. Bấm Sao chép link bộ lọc để gửi TTKT: link mở thẳng đúng phần đã chọn, không lẫn cả danh sách."
             suffix="-da-chon"
           />
         </div>
