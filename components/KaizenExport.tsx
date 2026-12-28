@@ -24,7 +24,12 @@ function cell(v: string | number): string {
   return `"${String(v).replace(/"/g, '""')}"`;
 }
 
-export function kaizenCsv(recs: KaizenRecommendation[]): string {
+export type KaizenAssignment = { owner: string; deadline: string; status: string };
+
+export function kaizenCsv(
+  recs: KaizenRecommendation[],
+  assignments: Record<string, KaizenAssignment> = {},
+): string {
   const rows = [...recs]
     .sort((a, b) => a.rank - b.rank)
     .map((r) =>
@@ -43,9 +48,9 @@ export function kaizenCsv(recs: KaizenRecommendation[]): string {
         // Link canonical (không theo máy xuất file) để TTKT bấm từ Excel là mở đúng thẻ đã giao,
         // kể cả khi file được xuất từ bản chạy thử trên máy khác.
         `https://pfc-cv2026.vercel.app/kaizen?chon=${r.id}&chi=da-chon`,
-        "",
-        "",
-        "",
+        assignments[r.id]?.owner ?? "",
+        assignments[r.id]?.deadline ?? "",
+        assignments[r.id]?.status ?? "",
       ]
         .map(cell)
         .join(","),
@@ -60,16 +65,18 @@ export default function KaizenExport({
   label,
   note,
   suffix,
+  assignments,
 }: {
   recs: KaizenRecommendation[];
   total?: number;
   label?: string;
   note?: string;
   suffix?: string;
+  assignments?: Record<string, KaizenAssignment>;
 }) {
   const isFiltered = total !== undefined && recs.length < total;
   function download() {
-    const blob = new Blob([kaizenCsv(recs)], {
+    const blob = new Blob([kaizenCsv(recs, assignments)], {
       type: "text/csv;charset=utf-8",
     });
     const url = URL.createObjectURL(blob);

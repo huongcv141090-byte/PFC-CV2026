@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { KaizenRecommendation } from "@/lib/data-server";
 import KaizenAiAnalysis from "./KaizenAiAnalysis";
-import KaizenExport from "./KaizenExport";
+import KaizenExport, { type KaizenAssignment } from "./KaizenExport";
 import type { KaizenAiSettings } from "./KaizenAiSettings";
 
 const TYPE_TONE: Record<string, string> = {
@@ -35,6 +35,36 @@ export default function KaizenList({
   // link chon= gửi TTKT phải trỏ đúng đề xuất đã chốt.
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [onlySelected, setOnlySelected] = useState(false);
+  // Phân công giao việc điền ngay trên web (người phụ trách / hạn / trạng thái) thay vì xuất CSV
+  // rồi mới điền trong Excel, hay in phiếu rồi điền tay. Chỉ lưu trong trình duyệt của người giao
+  // (localStorage theo mã kz- bền vững), KHÔNG đưa lên link chia sẻ để tránh lộ/nhầm khi gửi TTKT;
+  // muốn gửi chính thức thì xuất CSV / in phiếu — hai đường đó đều mang theo phần đã điền.
+  const [assignments, setAssignments] = useState<Record<string, KaizenAssignment>>({});
+  const [assignmentsLoaded, setAssignmentsLoaded] = useState(false);
+  const [bulkOwner, setBulkOwner] = useState("");
+  const [bulkDeadline, setBulkDeadline] = useState("");
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("pfc-kaizen-assignments");
+      if (raw) setAssignments(JSON.parse(raw) as Record<string, KaizenAssignment>);
+    } catch {
+      // localStorage hỏng/bị chặn: bỏ qua, trang vẫn dùng bình thường.
+    }
+    setAssignmentsLoaded(true);
+  }, []);
+  useEffect(() => {
+    if (!assignmentsLoaded) return;
+    try {
+      window.localStorage.setItem("pfc-kaizen-assignments", JSON.stringify(assignments));
+    } catch {
+      // Hết quota/bị chặn: phần điền vẫn còn trong phiên này để xuất CSV/in phiếu.
+    }
+  }, [assignments, assignmentsLoaded]);
+  const setAssignment = (id: string, patch: Partial<KaizenAssignment>) =>
+    setAssignments((prev) => {
+      const base: KaizenAssignment = prev[id] ?? { owner: "", deadline: "", status: "" };
+      return { ...prev, [id]: { ...base, ...patch } };
+    });
 
   const types = useMemo(() => Array.from(new Set(recs.map((r) => r.type_vi))), [recs]);
   const brands = useMemo(() => Array.from(new Set(recs.map((r) => r.brand))), [recs]);
@@ -279,7 +309,7 @@ export default function KaizenList({
         )}
       </div>
       <div className="mb-5 print:hidden">
-        <KaizenExport recs={shown} total={recs.length} />
+        <KaizenExport recs={shown} total={recs.length} assignments={assignments} />
       </div>
       {selected.size > 0 && (
         <div className="mb-5 rounded-xl border border-amber-300 print:hidden dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 space-y-2">
@@ -313,11 +343,54 @@ export default function KaizenList({
               ✕ Bỏ chọn hết
             </button>
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+              Gán nhanh cho cả {selected.size} mục đã chọn:
+            </span>
+            <input
+              value={bulkOwner}
+              onChange={(e) => setBulkOwner(e.target.value)}
+              placeholder="Người phụ trách"
+              className="border border-amber-300 dark:border-amber-800 rounded-lg px-2 py-1.5 text-xs bg-white dark:bg-slate-900"
+              aria-label="Người phụ trách gán nhanh cho phần đã chọn"
+            />
+            <input
+              type="date"
+              value={bulkDeadline}
+              onChange={(e) => setBulkDeadline(e.target.value)}
+              className="border border-amber-300 dark:border-amber-800 rounded-lg px-2 py-1.5 text-xs bg-white dark:bg-slate-900"
+              aria-label="Hạn hoàn thành gán nhanh cho phần đã chọn"
+            />
+            <button
+              type="button"
+              disabled={!bulkOwner.trim() && !bulkDeadline}
+              onClick={() =>
+                setAssignments((prev) => {
+                  const next = { ...prev };
+                  selectedRecs.forEach((r) => {
+                    next[r.id] = {
+                      owner: bulkOwner.trim() || prev[r.id]?.owner || "",
+                      deadline: bulkDeadline || prev[r.id]?.deadline || "",
+                      status: prev[r.id]?.status || "Chưa xử lý",
+                    };
+                  });
+                  return next;
+                })
+              }
+              className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 disabled:opacity-40"
+            >
+              Áp dụng cho phần đã chọn
+            </button>
+            <span className="text-[11px] text-amber-700 dark:text-amber-400">
+              Phần phân công chỉ lưu trên trình duyệt này, không nằm trong link chia sẻ; xuất CSV/in phiếu sẽ mang theo.
+            </span>
+          </div>
           <KaizenExport
             recs={selectedRecs}
             label={`Xuất CSV ${selected.size} đề xuất đã chọn (mở bằng Excel)`}
             note="Chỉ xuất đúng các đề xuất đã tích chọn, kèm 3 cột trống Người phụ trách / Hạn hoàn thành / Trạng thái. Bấm Sao chép link bộ lọc để gửi TTKT: link mở thẳng đúng phần đã chọn, không lẫn cả danh sách."
             suffix="-da-chon"
+            assignments={assignments}
           />
         </div>
       )}
@@ -462,9 +535,44 @@ export default function KaizenList({
             <div className="print:hidden">
               <KaizenAiAnalysis rec={r} settings={aiSettings} />
             </div>
+            {selected.has(r.id) && (
+              <div className="print:hidden mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 px-3 py-2">
+                <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300">Giao việc:</span>
+                <input
+                  value={assignments[r.id]?.owner ?? ""}
+                  onChange={(e) => setAssignment(r.id, { owner: e.target.value })}
+                  placeholder="Người phụ trách"
+                  className="border border-amber-300 dark:border-amber-800 rounded-lg px-2 py-1.5 text-xs bg-white dark:bg-slate-900 min-w-36"
+                  aria-label={`Người phụ trách đề xuất hạng ${r.rank}`}
+                />
+                <input
+                  type="date"
+                  value={assignments[r.id]?.deadline ?? ""}
+                  onChange={(e) => setAssignment(r.id, { deadline: e.target.value })}
+                  className="border border-amber-300 dark:border-amber-800 rounded-lg px-2 py-1.5 text-xs bg-white dark:bg-slate-900"
+                  aria-label={`Hạn hoàn thành đề xuất hạng ${r.rank}`}
+                />
+                <select
+                  value={assignments[r.id]?.status ?? ""}
+                  onChange={(e) => setAssignment(r.id, { status: e.target.value })}
+                  className="border border-amber-300 dark:border-amber-800 rounded-lg px-2 py-1.5 text-xs bg-white dark:bg-slate-900"
+                  aria-label={`Trạng thái đề xuất hạng ${r.rank}`}
+                >
+                  <option value="">Trạng thái…</option>
+                  <option value="Chưa xử lý">Chưa xử lý</option>
+                  <option value="Đang xử lý">Đang xử lý</option>
+                  <option value="Đã xong">Đã xong</option>
+                  <option value="Tạm dừng">Tạm dừng</option>
+                </select>
+              </div>
+            )}
             <p className="hidden print:block text-xs text-slate-700 mt-3">
-              Người phụ trách: ______________________&nbsp;&nbsp; Hạn hoàn thành:
-              ____/____/________&nbsp;&nbsp; Trạng thái: ______________________
+              Người phụ trách: {assignments[r.id]?.owner || "______________________"}
+              &nbsp;&nbsp; Hạn hoàn thành:{" "}
+              {assignments[r.id]?.deadline
+                ? assignments[r.id].deadline.split("-").reverse().join("/")
+                : "____/____/________"}
+              &nbsp;&nbsp; Trạng thái: {assignments[r.id]?.status || "______________________"}
             </p>
           </article>
         ))}
