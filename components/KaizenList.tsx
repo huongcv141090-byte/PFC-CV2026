@@ -159,7 +159,7 @@ export default function KaizenList({
 
   return (
     <div>
-      <div className="flex gap-2 flex-wrap mb-5">
+      <div className="flex gap-2 flex-wrap mb-5 print:hidden">
         <select
           value={type}
           onChange={(e) => setType(e.target.value)}
@@ -249,6 +249,16 @@ export default function KaizenList({
         {shown.length > 0 && (
           <button
             type="button"
+            onClick={() => window.print()}
+            className="text-xs font-semibold px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800"
+            title="In đúng phần đang hiện thành phiếu giao việc giấy, kèm dòng trống Người phụ trách / Hạn / Trạng thái trên từng đề xuất"
+          >
+            🖨 In phiếu giao việc ({shown.length} đang hiện)
+          </button>
+        )}
+        {shown.length > 0 && (
+          <button
+            type="button"
             onClick={toggleShownSelected}
             className="text-xs font-semibold px-3 py-2 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/70"
             title="Cộng dồn phần đang hiện vào danh sách đã chọn để giao việc, không xóa phần đã chọn ngoài bộ lọc"
@@ -268,11 +278,11 @@ export default function KaizenList({
           </button>
         )}
       </div>
-      <div className="mb-5">
+      <div className="mb-5 print:hidden">
         <KaizenExport recs={shown} total={recs.length} />
       </div>
       {selected.size > 0 && (
-        <div className="mb-5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 space-y-2">
+        <div className="mb-5 rounded-xl border border-amber-300 print:hidden dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-bold text-amber-800 dark:text-amber-300">
               ☑ Đã chọn {selected.size} đề xuất (hạng{" "}
@@ -312,11 +322,18 @@ export default function KaizenList({
         </div>
       )}
 
+      <div className="hidden print:block mb-4">
+        <h2 className="text-lg font-bold">Phiếu giao việc kaizen PFC — {shown.length} đề xuất</h2>
+        <p className="text-xs text-slate-600" suppressHydrationWarning>
+          In ngày {new Date().toLocaleDateString("vi-VN")} · Số liệu là định mức trong file Excel,
+          chưa đo tại xưởng · Điền Người phụ trách / Hạn hoàn thành / Trạng thái trên từng mục
+        </p>
+      </div>
       <div className="space-y-3">
         {shown.map((r) => (
           <article
             key={r.id}
-            className={`bg-white dark:bg-slate-900 rounded-xl border p-4 shadow-sm ${
+            className={`bg-white dark:bg-slate-900 rounded-xl border p-4 shadow-sm print:shadow-none print:break-inside-avoid print:border-slate-300 ${
               selected.has(r.id)
                 ? "border-amber-400 dark:border-amber-600 ring-1 ring-amber-300 dark:ring-amber-800"
                 : "border-slate-200 dark:border-slate-700"
@@ -325,7 +342,7 @@ export default function KaizenList({
             <div className="flex items-start justify-between gap-3 mb-2">
               <div className="flex items-center gap-2 flex-wrap">
                 <label
-                  className="flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 cursor-pointer select-none"
+                  className="flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 cursor-pointer select-none print:hidden"
                   title="Tích để chọn đề xuất này giao việc cho TTKT"
                 >
                   <input
@@ -410,7 +427,7 @@ export default function KaizenList({
                 ))}
               </div>
             )}
-            <details className="mt-2">
+            <details className="mt-2 print:hidden">
               <summary className="text-xs font-semibold text-sky-700 dark:text-sky-400 cursor-pointer hover:underline">
                 Chi tiết {r.n_ghi_nhan} lượt ghi nhận theo mã hàng và màu sắc
               </summary>
@@ -442,11 +459,17 @@ export default function KaizenList({
                 </table>
               </div>
             </details>
-            <KaizenAiAnalysis rec={r} settings={aiSettings} />
+            <div className="print:hidden">
+              <KaizenAiAnalysis rec={r} settings={aiSettings} />
+            </div>
+            <p className="hidden print:block text-xs text-slate-700 mt-3">
+              Người phụ trách: ______________________&nbsp;&nbsp; Hạn hoàn thành:
+              ____/____/________&nbsp;&nbsp; Trạng thái: ______________________
+            </p>
           </article>
         ))}
         {filtered.length === 0 && (
-          <div className="py-10 text-center">
+          <div className="py-10 text-center print:hidden">
             <p className="text-sm text-slate-500 dark:text-slate-400">
               Không có đề xuất nào khớp bộ lọc.
             </p>

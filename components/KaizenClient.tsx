@@ -20,8 +20,10 @@ export default function KaizenClient({
   }, []);
 
   return (
-    <div className="space-y-4">
-      <KaizenAiSettingsPanel onSaved={setSettings} />
+    <div className="space-y-4 print:space-y-0">
+      <div className="print:hidden">
+        <KaizenAiSettingsPanel onSaved={setSettings} />
+      </div>
       <KaizenList recs={recs} aiSettings={settings} />
     </div>
   );

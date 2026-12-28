@@ -29,8 +29,8 @@ export default async function KaizenPage() {
   const kz = await getKaizen();
 
   return (
-    <div className="space-y-6">
-      <div>
+    <div className="space-y-6 print:space-y-0">
+      <div className="print:hidden">
         <p className="text-sm text-slate-500 dark:text-slate-400">
           <Link href="/" className="hover:underline">
             Tổng quan
@@ -47,7 +47,7 @@ export default async function KaizenPage() {
       </div>
 
       {/* Neural layers */}
-      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 print:hidden">
         {LAYERS.map((l, i) => (
           <div key={l.name} className="relative">
             <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 p-4 h-full">
@@ -72,7 +72,7 @@ export default async function KaizenPage() {
         </p>
       ) : (
         <>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 print:hidden">
             {[
               { label: "Dòng công đoạn × STT × mã hàng", value: String(kz.stats.n_cong_doan) },
               { label: "Thủ công (chưa có máy)", value: String(kz.stats.n_manual) },
@@ -100,7 +100,7 @@ export default async function KaizenPage() {
             ))}
           </div>
           <KaizenClient recs={kz.recommendations} />
-          <p className="text-[11px] text-slate-400 dark:text-slate-500">
+          <p className="text-[11px] text-slate-400 dark:text-slate-500 print:hidden">
             Cách đọc: đơn vị phân tích là từng dòng công đoạn × STT × mã hàng
             (cùng một tên ở nhiều STT là nhiều thao tác con khác nhau, không gộp).
             Chỉ số hiện tại lấy từ file định mức mới nhất của từng mã; các dòng

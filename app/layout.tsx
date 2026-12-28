@@ -22,7 +22,7 @@ export default async function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
       </head>
       <body className="antialiased bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 min-h-screen flex flex-col">
-        <header className="bg-slate-900 text-white sticky top-0 z-40 shadow">
+        <header className="bg-slate-900 text-white sticky top-0 z-40 shadow print:hidden">
           <div className="max-w-7xl mx-auto px-4 py-3 flex items-center gap-6">
             <Link href="/" className="font-bold text-lg tracking-tight">
               <span className="text-amber-400">PFC</span> Visual Browser
@@ -74,7 +74,7 @@ export default async function RootLayout({
         <main className="flex-1 w-full max-w-7xl mx-auto px-4 py-6">
           {children}
         </main>
-        <footer className="border-t border-slate-200 dark:border-slate-700 py-4 text-center text-xs text-slate-500 dark:text-slate-400">
+        <footer className="print:hidden border-t border-slate-200 dark:border-slate-700 py-4 text-center text-xs text-slate-500 dark:text-slate-400">
           PFC Visual Browser — dữ liệu tĩnh từ hồ sơ sản xuất PFC (Giầy Tuấn
           Việt)
         </footer>

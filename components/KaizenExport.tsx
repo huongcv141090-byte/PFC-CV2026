@@ -14,6 +14,7 @@ const HEADERS = [
   "Điểm ưu tiên",
   "Gợi ý cải tiến",
   "Bằng chứng (định mức trong file, chưa đo tại xưởng)",
+  "Link mở đúng đề xuất trên web",
   "Người phụ trách",
   "Hạn hoàn thành",
   "Trạng thái",
@@ -39,6 +40,9 @@ export function kaizenCsv(recs: KaizenRecommendation[]): string {
         r.score,
         r.suggestion,
         r.evidence,
+        // Link canonical (không theo máy xuất file) để TTKT bấm từ Excel là mở đúng thẻ đã giao,
+        // kể cả khi file được xuất từ bản chạy thử trên máy khác.
+        `https://pfc-cv2026.vercel.app/kaizen?chon=${r.id}&chi=da-chon`,
         "",
         "",
         "",
@@ -75,13 +79,14 @@ export default function KaizenExport({
       d.getDate(),
     ).padStart(2, "0")}`;
     a.href = url;
-    a.download = `pfc-kaizen-${stamp}${suffix ?? (isFiltered ? "-da-loc" : "")}.csv`;
+    // Gắn số lượng vào tên file: xuất nhiều đợt cùng ngày không ghi đè/nhầm lẫn nhau.
+    a.download = `pfc-kaizen-${stamp}${suffix ?? (isFiltered ? "-da-loc" : "")}-${recs.length}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-3">
+    <div className="flex flex-wrap items-center gap-3 print:hidden">
       <button
         onClick={download}
         className="rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-sm font-semibold px-4 py-2"

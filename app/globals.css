@@ -29,3 +29,19 @@ body {
 .pfc-pulse-soft {
   animation: pfc-pulse-soft 1.8s ease-in-out infinite;
 }
+
+/* Phiếu in giao việc: ép nền trắng/chữ đen kể cả khi đang xem chế độ tối,
+   tránh in cả trang nền đen tốn mực và khó đọc trên giấy. */
+@media print {
+  html,
+  body {
+    background: #fff !important;
+  }
+  article {
+    background: #fff !important;
+  }
+  article * {
+    color: #000 !important;
+    background: transparent !important;
+  }
+}
