@@ -43,6 +43,11 @@ export default function KaizenList({
   const [assignmentsLoaded, setAssignmentsLoaded] = useState(false);
   const [bulkOwner, setBulkOwner] = useState("");
   const [bulkDeadline, setBulkDeadline] = useState("");
+  // Lọc theo phân công (chưa giao / quá hạn / đến hạn / trạng thái): điền phân công xong
+  // trước đây phải tích chọn từng thẻ mới thấy, họp rà soát không biết mục nào đang trễ.
+  // Bộ lọc này CỐ Ý không đưa lên URL — dữ liệu phân công chỉ nằm trong trình duyệt người giao,
+  // link gửi TTKT mà mang theo sẽ mở ra danh sách trống khó hiểu trên máy họ.
+  const [assignFilter, setAssignFilter] = useState("all");
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem("pfc-kaizen-assignments");
@@ -120,6 +125,51 @@ export default function KaizenList({
   }, [type, brand, model, stage, query, top, selected, onlySelected]);
   const maxScore = useMemo(() => Math.max(1, ...recs.map((r) => r.score)), [recs]);
 
+  // Phân loại phân công từng đề xuất theo ngày hôm nay (giờ máy người xem).
+  // So sánh chuỗi YYYY-MM-DD trực tiếp được vì định dạng này xếp đúng thứ tự thời gian.
+  const assignClass = useMemo(() => {
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    const in7 = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7);
+    const in7Str = `${in7.getFullYear()}-${pad(in7.getMonth() + 1)}-${pad(in7.getDate())}`;
+    return (r: KaizenRecommendation) => {
+      const a = assignments[r.id];
+      const assigned = Boolean(a && (a.owner.trim() || a.deadline || a.status));
+      const done = a?.status === "Đã xong";
+      return {
+        assigned,
+        overdue: Boolean(assigned && !done && a!.deadline && a!.deadline < today),
+        dueSoon: Boolean(
+          assigned && !done && a!.deadline && a!.deadline >= today && a!.deadline <= in7Str
+        ),
+        status: a?.status ?? "",
+      };
+    };
+  }, [assignments]);
+  const assignCounts = useMemo(() => {
+    const c = { assigned: 0, unassigned: 0, overdue: 0, dueSoon: 0 };
+    const byStatus: Record<string, number> = {};
+    recs.forEach((r) => {
+      const k = assignClass(r);
+      if (k.assigned) c.assigned += 1;
+      else c.unassigned += 1;
+      if (k.overdue) c.overdue += 1;
+      if (k.dueSoon) c.dueSoon += 1;
+      if (k.status) byStatus[k.status] = (byStatus[k.status] ?? 0) + 1;
+    });
+    return { ...c, byStatus };
+  }, [recs, assignClass]);
+  const matchAssign = (r: KaizenRecommendation) => {
+    if (assignFilter === "all") return true;
+    const k = assignClass(r);
+    if (assignFilter === "assigned") return k.assigned;
+    if (assignFilter === "unassigned") return !k.assigned;
+    if (assignFilter === "overdue") return k.overdue;
+    if (assignFilter === "dueSoon") return k.dueSoon;
+    return k.status === assignFilter;
+  };
+
   const filtered = useMemo(() => {
     const norm = (v: string) =>
       v
@@ -136,12 +186,14 @@ export default function KaizenList({
         (brand === "all" || r.brand === brand) &&
         (model === "all" || r.ma_hang_chinh === model) &&
         (stage === "all" || r.stage === stage) &&
+        matchAssign(r) &&
         (!q ||
           norm(
-            `${r.id} ${r.cong_doan} ${r.ma_hang_chinh} ${r.stage} ${r.brand} ${r.type_vi} STT ${r.stt} ${r.ref_equipment.join(" ")} ${r.suggestion}`
+            `${r.id} ${r.cong_doan} ${r.ma_hang_chinh} ${r.stage} ${r.brand} ${r.type_vi} STT ${r.stt} ${r.ref_equipment.join(" ")} ${r.suggestion} ${assignments[r.id]?.owner ?? ""} ${assignments[r.id]?.status ?? ""}`
           ).includes(q))
     );
-  }, [recs, type, brand, model, stage, query, onlySelected, selected]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recs, type, brand, model, stage, query, onlySelected, selected, assignFilter, assignments]);
 
   // Top ưu tiên trong phần đã lọc (recs đã xếp theo hạng): giao việc TTKT theo đợt 10/20/50 thay vì cả trăm đề xuất
   const shown = useMemo(
@@ -153,7 +205,7 @@ export default function KaizenList({
   );
 
   const hasActiveFilter =
-    type !== "all" || brand !== "all" || model !== "all" || stage !== "all" || query.trim() !== "" || top !== "all";
+    type !== "all" || brand !== "all" || model !== "all" || stage !== "all" || query.trim() !== "" || top !== "all" || assignFilter !== "all";
   const resetFilters = () => {
     setType("all");
     setBrand("all");
@@ -161,6 +213,7 @@ export default function KaizenList({
     setStage("all");
     setQuery("");
     setTop("all");
+    setAssignFilter("all");
     setOnlySelected(false);
   };
   const toggleSelected = (id: string) =>
@@ -259,6 +312,24 @@ export default function KaizenList({
           <option value="10">Top 10 ưu tiên</option>
           <option value="20">Top 20 ưu tiên</option>
           <option value="50">Top 50 ưu tiên</option>
+        </select>
+        <select
+          value={assignFilter}
+          onChange={(e) => setAssignFilter(e.target.value)}
+          className="border border-slate-300 dark:border-slate-600 rounded-xl px-3 py-2 text-sm bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-400"
+          aria-label="Lọc theo phân công giao việc"
+          title="Lọc theo phần phân công đã điền trên trình duyệt này (không nằm trong link chia sẻ)"
+        >
+          <option value="all">Tất cả phân công</option>
+          <option value="unassigned">Chưa phân công ({assignCounts.unassigned})</option>
+          <option value="assigned">Đã phân công ({assignCounts.assigned})</option>
+          <option value="overdue">⚠ Quá hạn ({assignCounts.overdue})</option>
+          <option value="dueSoon">Đến hạn trong 7 ngày ({assignCounts.dueSoon})</option>
+          {["Chưa xử lý", "Đang xử lý", "Đã xong", "Tạm dừng"].map((st) => (
+            <option key={st} value={st}>
+              {st} ({assignCounts.byStatus[st] ?? 0})
+            </option>
+          ))}
         </select>
         <span className="text-xs text-slate-500 dark:text-slate-400 self-center ml-1">
           {top === "all"
@@ -535,6 +606,22 @@ export default function KaizenList({
             <div className="print:hidden">
               <KaizenAiAnalysis rec={r} settings={aiSettings} />
             </div>
+            {!selected.has(r.id) && assignClass(r).assigned && (
+              <p
+                className={`print:hidden mt-3 text-[11px] font-semibold rounded-lg px-3 py-2 border ${
+                  assignClass(r).overdue
+                    ? "bg-red-50 dark:bg-red-950/40 border-red-300 dark:border-red-800 text-red-700 dark:text-red-300"
+                    : "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300"
+                }`}
+              >
+                {assignClass(r).overdue ? "⚠ Quá hạn · " : "Giao việc: "}
+                {assignments[r.id]?.owner || "chưa ghi người phụ trách"}
+                {assignments[r.id]?.deadline
+                  ? ` · hạn ${assignments[r.id].deadline.split("-").reverse().join("/")}`
+                  : ""}
+                {assignments[r.id]?.status ? ` · ${assignments[r.id].status}` : ""}
+              </p>
+            )}
             {selected.has(r.id) && (
               <div className="print:hidden mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 px-3 py-2">
                 <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300">Giao việc:</span>
