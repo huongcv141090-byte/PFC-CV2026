@@ -48,6 +48,7 @@ export default function KaizenList({
   // Bộ lọc này CỐ Ý không đưa lên URL — dữ liệu phân công chỉ nằm trong trình duyệt người giao,
   // link gửi TTKT mà mang theo sẽ mở ra danh sách trống khó hiểu trên máy họ.
   const [assignFilter, setAssignFilter] = useState("all");
+  const [backupMsg, setBackupMsg] = useState("");
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem("pfc-kaizen-assignments");
@@ -70,6 +71,77 @@ export default function KaizenList({
       const base: KaizenAssignment = prev[id] ?? { owner: "", deadline: "", status: "" };
       return { ...prev, [id]: { ...base, ...patch } };
     });
+
+  // Sao lưu/khôi phục phân công: dữ liệu chỉ nằm trong localStorage của trình duyệt này —
+  // đổi máy, đổi trình duyệt hay xóa dữ liệu duyệt web là mất toàn bộ người phụ trách/hạn/trạng thái.
+  // File sao lưu khóa theo mã kz- bền vững nên khôi phục đúng đề xuất kể cả sau khi xếp hạng lại.
+  const filledAssignments = Object.fromEntries(
+    Object.entries(assignments).filter(([, a]) => a.owner.trim() || a.deadline || a.status)
+  );
+  const exportBackup = () => {
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
+    const blob = new Blob(
+      [
+        JSON.stringify(
+          {
+            app: "pfc-kaizen-assignments",
+            exported_at: now.toISOString(),
+            assignments: filledAssignments,
+          },
+          null,
+          2
+        ),
+      ],
+      { type: "application/json" }
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `pfc-kaizen-phan-cong-${stamp}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setBackupMsg(`Đã sao lưu ${Object.keys(filledAssignments).length} phân công ra file.`);
+  };
+  const importBackup = async (file: File) => {
+    try {
+      const parsed = JSON.parse(await file.text()) as {
+        assignments?: Record<string, Partial<KaizenAssignment>>;
+      } & Record<string, Partial<KaizenAssignment>>;
+      const raw = parsed.assignments ?? parsed;
+      const validIds = new Set(recs.map((r) => r.id));
+      const statuses = ["", "Chưa xử lý", "Đang xử lý", "Đã xong", "Tạm dừng"];
+      const clean: Record<string, KaizenAssignment> = {};
+      let skipped = 0;
+      Object.entries(raw).forEach(([id, a]) => {
+        if (!validIds.has(id) || !a || typeof a !== "object") {
+          skipped += 1;
+          return;
+        }
+        const owner = typeof a.owner === "string" ? a.owner : "";
+        const deadline =
+          typeof a.deadline === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a.deadline)
+            ? a.deadline
+            : "";
+        const status = typeof a.status === "string" && statuses.includes(a.status) ? a.status : "";
+        if (owner.trim() || deadline || status) clean[id] = { owner, deadline, status };
+        else skipped += 1;
+      });
+      const n = Object.keys(clean).length;
+      if (n === 0) {
+        setBackupMsg("File không có phân công hợp lệ nào — không thay đổi gì.");
+        return;
+      }
+      // Gộp: mục trong file ghi đè mục trùng mã, phần phân công ngoài file giữ nguyên.
+      setAssignments((prev) => ({ ...prev, ...clean }));
+      setBackupMsg(
+        `Đã khôi phục ${n} phân công từ file${skipped > 0 ? ` (bỏ qua ${skipped} mục không khớp)` : ""}.`
+      );
+    } catch {
+      setBackupMsg("Không đọc được file — hãy chọn đúng file sao lưu phân công (.json) đã tải từ trang này.");
+    }
+  };
 
   const types = useMemo(() => Array.from(new Set(recs.map((r) => r.type_vi))), [recs]);
   const brands = useMemo(() => Array.from(new Set(recs.map((r) => r.brand))), [recs]);
@@ -381,6 +453,43 @@ export default function KaizenList({
       </div>
       <div className="mb-5 print:hidden">
         <KaizenExport recs={shown} total={recs.length} assignments={assignments} />
+      </div>
+      <div className="mb-5 flex flex-wrap items-center gap-2 print:hidden">
+        <button
+          type="button"
+          onClick={exportBackup}
+          disabled={Object.keys(filledAssignments).length === 0}
+          className="text-xs font-semibold px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
+          title="Tải file sao lưu toàn bộ phân công đã điền trên trình duyệt này"
+        >
+          💾 Sao lưu phân công ({Object.keys(filledAssignments).length})
+        </button>
+        <label
+          className="text-xs font-semibold px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+          title="Khôi phục phân công từ file sao lưu đã tải trước đây (gộp vào phần hiện có, mục trùng mã lấy theo file)"
+        >
+          📂 Khôi phục từ file sao lưu
+          <input
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            aria-label="Chọn file sao lưu phân công để khôi phục"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void importBackup(f);
+              e.target.value = "";
+            }}
+          />
+        </label>
+        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+          Phân công chỉ lưu trên trình duyệt này — đổi máy hay xóa dữ liệu duyệt web là mất, nên
+          thỉnh thoảng bấm Sao lưu giữ một bản.
+        </span>
+        {backupMsg && (
+          <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+            {backupMsg}
+          </span>
+        )}
       </div>
       {selected.size > 0 && (
         <div className="mb-5 rounded-xl border border-amber-300 print:hidden dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 space-y-2">
