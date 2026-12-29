@@ -49,6 +49,10 @@ export default function KaizenList({
   // link gửi TTKT mà mang theo sẽ mở ra danh sách trống khó hiểu trên máy họ.
   const [assignFilter, setAssignFilter] = useState("all");
   const [backupMsg, setBackupMsg] = useState("");
+  // Sắp xếp hiển thị: mặc định theo hạng ưu tiên; họp rà soát cần xem theo hạn
+  // (quá hạn trước, hạn gần nhất trước) thay vì cuộn cả danh sách theo hạng.
+  // Cũng không đưa lên URL vì thứ tự theo hạn phụ thuộc dữ liệu phân công cục bộ.
+  const [sortMode, setSortMode] = useState("rank");
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem("pfc-kaizen-assignments");
@@ -267,17 +271,39 @@ export default function KaizenList({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recs, type, brand, model, stage, query, onlySelected, selected, assignFilter, assignments]);
 
-  // Top ưu tiên trong phần đã lọc (recs đã xếp theo hạng): giao việc TTKT theo đợt 10/20/50 thay vì cả trăm đề xuất
-  const shown = useMemo(
-    () =>
+  // Top ưu tiên trong phần đã lọc (recs đã xếp theo hạng): giao việc TTKT theo đợt 10/20/50 thay vì cả trăm đề xuất.
+  // Sắp xếp theo hạn chỉ đổi thứ tự HIỂN THỊ của phần đã cắt Top (Top vẫn là ưu tiên theo hạng):
+  // quá hạn trước → có hạn chưa xong (hạn gần nhất trước) → đã giao chưa ghi hạn → đã xong → chưa giao;
+  // trong cùng nhóm, hạn sớm hơn trước, rồi tới hạng.
+  const shown = useMemo(() => {
+    const base =
       top === "all"
         ? filtered
-        : [...filtered].sort((a, b) => a.rank - b.rank).slice(0, Number(top)),
-    [filtered, top]
-  );
+        : [...filtered].sort((a, b) => a.rank - b.rank).slice(0, Number(top));
+    if (sortMode !== "deadline") return base;
+    const group = (r: KaizenRecommendation) => {
+      const k = assignClass(r);
+      const deadline = assignments[r.id]?.deadline ?? "";
+      if (k.overdue) return 0;
+      if (k.assigned && deadline && k.status !== "Đã xong") return 1;
+      if (k.assigned && k.status !== "Đã xong") return 2;
+      if (k.status === "Đã xong") return 3;
+      return 4;
+    };
+    return [...base].sort((a, b) => {
+      const ga = group(a);
+      const gb = group(b);
+      if (ga !== gb) return ga - gb;
+      const da = assignments[a.id]?.deadline ?? "";
+      const db = assignments[b.id]?.deadline ?? "";
+      if (da && db && da !== db) return da < db ? -1 : 1;
+      return a.rank - b.rank;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtered, top, sortMode, assignments]);
 
   const hasActiveFilter =
-    type !== "all" || brand !== "all" || model !== "all" || stage !== "all" || query.trim() !== "" || top !== "all" || assignFilter !== "all";
+    type !== "all" || brand !== "all" || model !== "all" || stage !== "all" || query.trim() !== "" || top !== "all" || assignFilter !== "all" || sortMode !== "rank";
   const resetFilters = () => {
     setType("all");
     setBrand("all");
@@ -286,6 +312,7 @@ export default function KaizenList({
     setQuery("");
     setTop("all");
     setAssignFilter("all");
+    setSortMode("rank");
     setOnlySelected(false);
   };
   const toggleSelected = (id: string) =>
@@ -312,8 +339,57 @@ export default function KaizenList({
       return next;
     });
 
+  const doneCount = assignCounts.byStatus["Đã xong"] ?? 0;
+  const donePct =
+    assignCounts.assigned > 0
+      ? Math.round((doneCount / assignCounts.assigned) * 100)
+      : 0;
+
   return (
     <div>
+      {assignmentsLoaded && assignCounts.assigned > 0 && (
+        <div className="mb-5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 print:hidden">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              📋 Tiến độ giao việc: đã giao {assignCounts.assigned}/{recs.length} · đã xong{" "}
+              {doneCount} ({donePct}% phần đã giao)
+            </span>
+            {[
+              { key: "overdue", label: `⚠ Quá hạn (${assignCounts.overdue})`, danger: true },
+              { key: "dueSoon", label: `Đến hạn trong 7 ngày (${assignCounts.dueSoon})` },
+              { key: "Đang xử lý", label: `Đang xử lý (${assignCounts.byStatus["Đang xử lý"] ?? 0})` },
+              { key: "unassigned", label: `Chưa phân công (${assignCounts.unassigned})` },
+            ].map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={() =>
+                  setAssignFilter((cur) => (cur === chip.key ? "all" : chip.key))
+                }
+                title="Bấm để lọc đúng nhóm này, bấm lại để xem tất cả"
+                className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${
+                  assignFilter === chip.key
+                    ? "border-amber-400 bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300"
+                    : chip.danger && assignCounts.overdue > 0
+                      ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300"
+                      : "border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300"
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+          <div
+            className="mt-2 h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"
+            title={`Đã xong ${doneCount}/${assignCounts.assigned} phần đã giao`}
+          >
+            <div
+              className="h-full rounded-full bg-emerald-500"
+              style={{ width: `${donePct}%` }}
+            />
+          </div>
+        </div>
+      )}
       <div className="flex gap-2 flex-wrap mb-5 print:hidden">
         <select
           value={type}
@@ -402,6 +478,16 @@ export default function KaizenList({
               {st} ({assignCounts.byStatus[st] ?? 0})
             </option>
           ))}
+        </select>
+        <select
+          value={sortMode}
+          onChange={(e) => setSortMode(e.target.value)}
+          className="border border-slate-300 dark:border-slate-600 rounded-xl px-3 py-2 text-sm bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-400"
+          aria-label="Thứ tự hiển thị đề xuất"
+          title="Theo hạn: quá hạn lên đầu, rồi hạn gần nhất trước (Top vẫn cắt theo hạng ưu tiên, chỉ đổi thứ tự hiện)"
+        >
+          <option value="rank">Xếp theo hạng ưu tiên</option>
+          <option value="deadline">Xếp theo hạn (quá hạn trước)</option>
         </select>
         <span className="text-xs text-slate-500 dark:text-slate-400 self-center ml-1">
           {top === "all"
