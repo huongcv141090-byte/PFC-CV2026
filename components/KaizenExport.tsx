@@ -26,6 +26,116 @@ function cell(v: string | number): string {
 
 export type KaizenAssignment = { owner: string; deadline: string; status: string };
 
+// Chiều ngược của vòng giao việc: TTKT nhận CSV, điền Người phụ trách / Hạn / Trạng thái
+// trong Excel rồi gửi file lại — trước đây muốn cập nhật lên web phải gõ tay lại từng thẻ.
+// Hàm này đọc đúng file CSV đã xuất từ trang này (khóa theo mã kz- bền vững) và trả về
+// phần cập nhật để gộp vào phân công hiện có. Ô trống trong CSV nghĩa là "không đổi"
+// (không xóa phần đã điền trên web); hạn chấp nhận cả YYYY-MM-DD lẫn DD/MM/YYYY vì
+// Excel ở máy TTKT có thể tự đổi định dạng ngày khi lưu lại.
+export function parseKaizenCsvAssignments(
+  text: string,
+  validIds: Set<string>,
+): { updates: Record<string, Partial<KaizenAssignment>>; skipped: number } | null {
+  const norm = (v: string) =>
+    v
+      .replace(/^\uFEFF/, "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/Đ/g, "D")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ");
+  // Tách CSV đúng chuẩn: ô bọc ngoặc kép chứa dấu phẩy/xuống dòng, "" là một ngoặc kép.
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let inQuotes = false;
+  const src = text.replace(/^\uFEFF/, "");
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else inQuotes = false;
+      } else field += ch;
+    } else if (ch === '"') inQuotes = true;
+    else if (ch === ",") {
+      row.push(field);
+      field = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && src[i + 1] === "\n") i += 1;
+      row.push(field);
+      field = "";
+      if (row.some((c) => c.trim() !== "")) rows.push(row);
+      row = [];
+    } else field += ch;
+  }
+  row.push(field);
+  if (row.some((c) => c.trim() !== "")) rows.push(row);
+  if (rows.length < 2) return null;
+
+  const headers = rows[0].map(norm);
+  const col = (prefix: string) => headers.findIndex((h) => h.startsWith(prefix));
+  const idCol = col("ma de xuat");
+  const ownerCol = col("nguoi phu trach");
+  const deadlineCol = col("han hoan thanh");
+  const statusCol = col("trang thai");
+  if (idCol < 0 || (ownerCol < 0 && deadlineCol < 0 && statusCol < 0)) return null;
+
+  const parseDeadline = (v: string): string => {
+    const s = v.trim();
+    let y = 0;
+    let m = 0;
+    let d = 0;
+    const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    const vn = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+    if (iso) [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+    else if (vn) [d, m, y] = [Number(vn[1]), Number(vn[2]), Number(vn[3])];
+    else return "";
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d)
+      return "";
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${y}-${pad(m)}-${pad(d)}`;
+  };
+  const STATUS_MAP: Record<string, string> = {
+    "chua xu ly": "Chưa xử lý",
+    "dang xu ly": "Đang xử lý",
+    "da xong": "Đã xong",
+    xong: "Đã xong",
+    "hoan thanh": "Đã xong",
+    "da hoan thanh": "Đã xong",
+    "tam dung": "Tạm dừng",
+  };
+
+  const updates: Record<string, Partial<KaizenAssignment>> = {};
+  let skipped = 0;
+  rows.slice(1).forEach((cells) => {
+    const id = (cells[idCol] ?? "").trim();
+    if (!validIds.has(id)) {
+      skipped += 1;
+      return;
+    }
+    const patch: Partial<KaizenAssignment> = {};
+    const owner = ownerCol >= 0 ? (cells[ownerCol] ?? "").trim().replace(/\s+/g, " ") : "";
+    if (owner) patch.owner = owner;
+    const deadline = deadlineCol >= 0 ? parseDeadline(cells[deadlineCol] ?? "") : "";
+    if (deadline) patch.deadline = deadline;
+    const status = statusCol >= 0 ? (STATUS_MAP[norm(cells[statusCol] ?? "")] ?? "") : "";
+    if (status) patch.status = status;
+    if (Object.keys(patch).length === 0) {
+      skipped += 1;
+      return;
+    }
+    // Mã trùng trong cùng file: dòng sau ghi đè từng trường, trường trống không xóa dòng trước.
+    updates[id] = { ...updates[id], ...patch };
+  });
+  return { updates, skipped };
+}
+
 export function kaizenCsv(
   recs: KaizenRecommendation[],
   assignments: Record<string, KaizenAssignment> = {},

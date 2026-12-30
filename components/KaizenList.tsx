@@ -3,7 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import type { KaizenRecommendation } from "@/lib/data-server";
 import KaizenAiAnalysis from "./KaizenAiAnalysis";
-import KaizenExport, { type KaizenAssignment } from "./KaizenExport";
+import KaizenExport, {
+  parseKaizenCsvAssignments,
+  type KaizenAssignment,
+} from "./KaizenExport";
 import type { KaizenAiSettings } from "./KaizenAiSettings";
 
 const TYPE_TONE: Record<string, string> = {
@@ -150,6 +153,42 @@ export default function KaizenList({
       );
     } catch {
       setBackupMsg("Không đọc được file — hãy chọn đúng file sao lưu phân công (.json) đã tải từ trang này.");
+    }
+  };
+
+  // Nạp phân công từ CSV TTKT gửi lại: TTKT điền Người phụ trách / Hạn / Trạng thái trong
+  // Excel trên đúng file đã xuất từ trang này rồi gửi lại — gộp theo mã kz- bền vững,
+  // ô trống trong file giữ nguyên phần đã điền trên web (không xóa), dòng mã lạ bị bỏ qua.
+  const importCsv = async (file: File) => {
+    try {
+      const parsed = parseKaizenCsvAssignments(
+        await file.text(),
+        new Set(recs.map((r) => r.id))
+      );
+      if (!parsed) {
+        setBackupMsg(
+          "File không đúng định dạng CSV giao việc xuất từ trang này — không thay đổi gì."
+        );
+        return;
+      }
+      const n = Object.keys(parsed.updates).length;
+      if (n === 0) {
+        setBackupMsg("CSV không có dòng phân công hợp lệ nào — không thay đổi gì.");
+        return;
+      }
+      setAssignments((prev) => {
+        const next = { ...prev };
+        Object.entries(parsed.updates).forEach(([id, patch]) => {
+          const base: KaizenAssignment = prev[id] ?? { owner: "", deadline: "", status: "" };
+          next[id] = { ...base, ...patch };
+        });
+        return next;
+      });
+      setBackupMsg(
+        `Đã nạp ${n} phân công từ CSV${parsed.skipped > 0 ? ` (bỏ qua ${parsed.skipped} dòng không khớp/trống)` : ""}. Ô trống trong file giữ nguyên phần đã điền trên web.`
+      );
+    } catch {
+      setBackupMsg("Không đọc được file — hãy chọn đúng file CSV giao việc đã xuất từ trang này.");
     }
   };
 
@@ -633,9 +672,27 @@ export default function KaizenList({
             }}
           />
         </label>
+        <label
+          className="text-xs font-semibold px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+          title="Nạp Người phụ trách / Hạn / Trạng thái từ file CSV giao việc TTKT đã điền trong Excel và gửi lại (gộp theo mã kz-, ô trống giữ nguyên phần đã điền trên web)"
+        >
+          📥 Nạp phân công từ CSV TTKT gửi lại
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            className="hidden"
+            aria-label="Chọn file CSV giao việc TTKT gửi lại để nạp phân công"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void importCsv(f);
+              e.target.value = "";
+            }}
+          />
+        </label>
         <span className="text-[11px] text-slate-500 dark:text-slate-400">
           Phân công chỉ lưu trên trình duyệt này — đổi máy hay xóa dữ liệu duyệt web là mất, nên
-          thỉnh thoảng bấm Sao lưu giữ một bản.
+          thỉnh thoảng bấm Sao lưu giữ một bản. TTKT điền CSV gửi lại thì bấm Nạp để cập nhật,
+          khỏi gõ tay lại từng thẻ.
         </span>
         {backupMsg && (
           <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
