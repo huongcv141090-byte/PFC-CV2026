@@ -52,6 +52,16 @@ export default function KaizenList({
   // link gửi TTKT mà mang theo sẽ mở ra danh sách trống khó hiểu trên máy họ.
   const [assignFilter, setAssignFilter] = useState("all");
   const [backupMsg, setBackupMsg] = useState("");
+  // Hoàn tác một bước cho các thao tác ghi đè hàng loạt (nạp CSV / khôi phục sao lưu /
+  // gán nhanh): chọn nhầm file CSV cũ hay gán nhầm cả phần đã chọn là ghi đè người phụ
+  // trách/hạn/trạng thái đã điền, mà dữ liệu chỉ nằm trong trình duyệt này nên không có
+  // đường quay lại. Trước mỗi lần ghi đè, giữ lại bản chụp phân công hiện tại (cả trong
+  // localStorage để tải lại trang vẫn hoàn tác được); bấm Hoàn tác là khôi phục đúng bản đó.
+  const [undoSnapshot, setUndoSnapshot] = useState<{
+    label: string;
+    at: string;
+    assignments: Record<string, KaizenAssignment>;
+  } | null>(null);
   // Sắp xếp hiển thị: mặc định theo hạng ưu tiên; họp rà soát cần xem theo hạn
   // (quá hạn trước, hạn gần nhất trước) thay vì cuộn cả danh sách theo hạng.
   // Cũng không đưa lên URL vì thứ tự theo hạn phụ thuộc dữ liệu phân công cục bộ.
@@ -66,6 +76,21 @@ export default function KaizenList({
     try {
       const raw = window.localStorage.getItem("pfc-kaizen-assignments");
       if (raw) setAssignments(JSON.parse(raw) as Record<string, KaizenAssignment>);
+      const undoRaw = window.localStorage.getItem("pfc-kaizen-assignments-undo");
+      if (undoRaw) {
+        const snap = JSON.parse(undoRaw) as {
+          label?: unknown;
+          at?: unknown;
+          assignments?: Record<string, KaizenAssignment>;
+        };
+        if (snap.assignments && typeof snap.assignments === "object") {
+          setUndoSnapshot({
+            label: typeof snap.label === "string" ? snap.label : "thao tác gần nhất",
+            at: typeof snap.at === "string" ? snap.at : "",
+            assignments: snap.assignments,
+          });
+        }
+      }
     } catch {
       // localStorage hỏng/bị chặn: bỏ qua, trang vẫn dùng bình thường.
     }
@@ -84,6 +109,53 @@ export default function KaizenList({
       const base: KaizenAssignment = prev[id] ?? { owner: "", deadline: "", status: "" };
       return { ...prev, [id]: { ...base, ...patch } };
     });
+  // Áp dụng một lần ghi đè hàng loạt kèm bản chụp hoàn tác. Trả về số mục THẬT SỰ thay đổi
+  // (so với phân công hiện tại) để thông báo không thổi phồng khi file nạp vào trùng nguyên
+  // phần đã có; không đổi mục nào thì không ghi đè, không tạo bản chụp thừa.
+  const applyBulkAssignments = (
+    next: Record<string, KaizenAssignment>,
+    label: string
+  ): number => {
+    const norm = (a?: KaizenAssignment) =>
+      JSON.stringify({
+        owner: a?.owner ?? "",
+        deadline: a?.deadline ?? "",
+        status: a?.status ?? "",
+      });
+    const ids = new Set([...Object.keys(assignments), ...Object.keys(next)]);
+    let changed = 0;
+    ids.forEach((id) => {
+      if (norm(assignments[id]) !== norm(next[id])) changed += 1;
+    });
+    if (changed === 0) return 0;
+    const snapshot = {
+      label,
+      at: new Date().toISOString(),
+      assignments,
+    };
+    setUndoSnapshot(snapshot);
+    try {
+      window.localStorage.setItem(
+        "pfc-kaizen-assignments-undo",
+        JSON.stringify(snapshot)
+      );
+    } catch {
+      // Không lưu được bản chụp (quota/bị chặn): hoàn tác vẫn dùng được trong phiên này.
+    }
+    setAssignments(next);
+    return changed;
+  };
+  const undoBulkAssignments = () => {
+    if (!undoSnapshot) return;
+    setAssignments(undoSnapshot.assignments);
+    setBackupMsg(`Đã hoàn tác ${undoSnapshot.label} — phân công trở lại như trước thao tác đó.`);
+    setUndoSnapshot(null);
+    try {
+      window.localStorage.removeItem("pfc-kaizen-assignments-undo");
+    } catch {
+      // Bỏ qua: bản chụp trong phiên đã xóa, trang vẫn dùng bình thường.
+    }
+  };
 
   // Sao lưu/khôi phục phân công: dữ liệu chỉ nằm trong localStorage của trình duyệt này —
   // đổi máy, đổi trình duyệt hay xóa dữ liệu duyệt web là mất toàn bộ người phụ trách/hạn/trạng thái.
@@ -147,9 +219,15 @@ export default function KaizenList({
         return;
       }
       // Gộp: mục trong file ghi đè mục trùng mã, phần phân công ngoài file giữ nguyên.
-      setAssignments((prev) => ({ ...prev, ...clean }));
+      // Kèm bản chụp hoàn tác vì khôi phục nhầm file cũ sẽ ghi đè phần mới hơn trên web.
+      const changed = applyBulkAssignments(
+        { ...assignments, ...clean },
+        "lần khôi phục từ file sao lưu"
+      );
       setBackupMsg(
-        `Đã khôi phục ${n} phân công từ file${skipped > 0 ? ` (bỏ qua ${skipped} mục không khớp)` : ""}.`
+        changed === 0
+          ? "File sao lưu trùng nguyên phần phân công đang có — không thay đổi gì."
+          : `Đã khôi phục từ file: ${changed} mục thay đổi (file có ${n} mục hợp lệ${skipped > 0 ? `, bỏ qua ${skipped} mục không khớp` : ""}). Chọn nhầm file thì bấm Hoàn tác.`
       );
     } catch {
       setBackupMsg("Không đọc được file — hãy chọn đúng file sao lưu phân công (.json) đã tải từ trang này.");
@@ -176,16 +254,22 @@ export default function KaizenList({
         setBackupMsg("CSV không có dòng phân công hợp lệ nào — không thay đổi gì.");
         return;
       }
-      setAssignments((prev) => {
-        const next = { ...prev };
-        Object.entries(parsed.updates).forEach(([id, patch]) => {
-          const base: KaizenAssignment = prev[id] ?? { owner: "", deadline: "", status: "" };
-          next[id] = { ...base, ...patch };
-        });
-        return next;
+      const next = { ...assignments };
+      Object.entries(parsed.updates).forEach(([id, patch]) => {
+        const base: KaizenAssignment = assignments[id] ?? {
+          owner: "",
+          deadline: "",
+          status: "",
+        };
+        next[id] = { ...base, ...patch };
       });
+      // Kèm bản chụp hoàn tác: nạp nhầm CSV cũ (TTKT gửi lại bản trước) sẽ ghi đè
+      // người phụ trách/hạn/trạng thái mới hơn đang có trên web.
+      const changed = applyBulkAssignments(next, "lần nạp phân công từ CSV");
       setBackupMsg(
-        `Đã nạp ${n} phân công từ CSV${parsed.skipped > 0 ? ` (bỏ qua ${parsed.skipped} dòng không khớp/trống)` : ""}. Ô trống trong file giữ nguyên phần đã điền trên web.`
+        changed === 0
+          ? "CSV trùng nguyên phần phân công đang có — không thay đổi gì."
+          : `Đã nạp từ CSV: ${changed} mục thay đổi (file có ${n} dòng phân công hợp lệ${parsed.skipped > 0 ? `, bỏ qua ${parsed.skipped} dòng không khớp/trống` : ""}). Ô trống trong file giữ nguyên phần đã điền trên web. Nạp nhầm file thì bấm Hoàn tác.`
       );
     } catch {
       setBackupMsg("Không đọc được file — hãy chọn đúng file CSV giao việc đã xuất từ trang này.");
@@ -699,6 +783,19 @@ export default function KaizenList({
             {backupMsg}
           </span>
         )}
+        {undoSnapshot && (
+          <button
+            type="button"
+            onClick={undoBulkAssignments}
+            className="text-xs font-semibold px-3 py-2 rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-950/70"
+            title="Khôi phục phân công về đúng trạng thái trước thao tác ghi đè hàng loạt gần nhất (nạp CSV / khôi phục sao lưu / gán nhanh)"
+          >
+            ↩ Hoàn tác {undoSnapshot.label}
+            {undoSnapshot.at
+              ? ` (${new Date(undoSnapshot.at).toLocaleString("vi-VN")})`
+              : ""}
+          </button>
+        )}
       </div>
       {selected.size > 0 && (
         <div className="mb-5 rounded-xl border border-amber-300 print:hidden dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 space-y-2">
@@ -753,19 +850,27 @@ export default function KaizenList({
             <button
               type="button"
               disabled={!bulkOwner.trim() && !bulkDeadline}
-              onClick={() =>
-                setAssignments((prev) => {
-                  const next = { ...prev };
-                  selectedRecs.forEach((r) => {
-                    next[r.id] = {
-                      owner: bulkOwner.trim() || prev[r.id]?.owner || "",
-                      deadline: bulkDeadline || prev[r.id]?.deadline || "",
-                      status: prev[r.id]?.status || "Chưa xử lý",
-                    };
-                  });
-                  return next;
-                })
-              }
+              onClick={() => {
+                const next = { ...assignments };
+                selectedRecs.forEach((r) => {
+                  next[r.id] = {
+                    owner: bulkOwner.trim() || assignments[r.id]?.owner || "",
+                    deadline: bulkDeadline || assignments[r.id]?.deadline || "",
+                    status: assignments[r.id]?.status || "Chưa xử lý",
+                  };
+                });
+                // Gán nhanh ghi đè người phụ trách/hạn của cả phần đã chọn trong một lần
+                // bấm — kèm bản chụp hoàn tác như nạp CSV/khôi phục.
+                const changed = applyBulkAssignments(
+                  next,
+                  `lần gán nhanh cho ${selectedRecs.length} mục đã chọn`
+                );
+                setBackupMsg(
+                  changed === 0
+                    ? "Phần đã chọn đã đúng người phụ trách/hạn này rồi — không thay đổi gì."
+                    : `Đã gán nhanh: ${changed} mục thay đổi. Gán nhầm thì bấm Hoàn tác.`
+                );
+              }}
               className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 disabled:opacity-40"
             >
               Áp dụng cho phần đã chọn
@@ -773,6 +878,16 @@ export default function KaizenList({
             <span className="text-[11px] text-amber-700 dark:text-amber-400">
               Phần phân công chỉ lưu trên trình duyệt này, không nằm trong link chia sẻ; xuất CSV/in phiếu sẽ mang theo.
             </span>
+            {undoSnapshot && (
+              <button
+                type="button"
+                onClick={undoBulkAssignments}
+                className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-slate-900 text-red-700 dark:text-red-300"
+                title="Khôi phục phân công về đúng trạng thái trước thao tác ghi đè hàng loạt gần nhất"
+              >
+                ↩ Hoàn tác {undoSnapshot.label}
+              </button>
+            )}
           </div>
           <KaizenExport
             recs={selectedRecs}
