@@ -53,6 +53,12 @@ export default function KaizenList({
   // (quá hạn trước, hạn gần nhất trước) thay vì cuộn cả danh sách theo hạng.
   // Cũng không đưa lên URL vì thứ tự theo hạn phụ thuộc dữ liệu phân công cục bộ.
   const [sortMode, setSortMode] = useState("rank");
+  // Lọc theo từng người phụ trách: thanh tiến độ cho tổng quan toàn cục, nhưng họp rà soát
+  // còn cần biết ai đang ôm bao nhiêu việc, ai quá hạn nhiều nhất — trước đây chỉ gõ tay tên
+  // vào ô tìm kiếm mới xem được phần của một người, không có bảng tải việc theo người.
+  // Cũng không đưa lên URL vì phụ thuộc dữ liệu phân công cục bộ. "__no_owner__" = đã giao
+  // (có hạn/trạng thái) nhưng chưa ghi người phụ trách.
+  const [ownerFilter, setOwnerFilter] = useState("");
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem("pfc-kaizen-assignments");
@@ -236,6 +242,37 @@ export default function KaizenList({
     });
     return { ...c, byStatus };
   }, [recs, assignClass]);
+  // Tải việc theo người phụ trách: gom phần đã giao theo tên (không phân biệt hoa/thường,
+  // bỏ khoảng trắng thừa), đếm tổng/đã xong/quá hạn từng người; xếp người quá hạn nhiều
+  // nhất lên trước để họp rà soát xử lý đúng người đang trễ nhất trước.
+  const ownerStats = useMemo(() => {
+    const byOwner = new Map<
+      string,
+      { key: string; name: string; total: number; done: number; overdue: number }
+    >();
+    recs.forEach((r) => {
+      const k = assignClass(r);
+      if (!k.assigned) return;
+      const owner = (assignments[r.id]?.owner ?? "").trim();
+      const key = owner ? owner.toLowerCase() : "__no_owner__";
+      const entry =
+        byOwner.get(key) ??
+        { key, name: owner || "Chưa ghi người phụ trách", total: 0, done: 0, overdue: 0 };
+      entry.total += 1;
+      if (k.status === "Đã xong") entry.done += 1;
+      if (k.overdue) entry.overdue += 1;
+      byOwner.set(key, entry);
+    });
+    return Array.from(byOwner.values()).sort(
+      (a, b) => b.overdue - a.overdue || b.total - a.total || a.name.localeCompare(b.name, "vi")
+    );
+  }, [recs, assignClass, assignments]);
+  const matchOwner = (r: KaizenRecommendation) => {
+    if (!ownerFilter) return true;
+    if (!assignClass(r).assigned) return false;
+    const owner = (assignments[r.id]?.owner ?? "").trim();
+    return (owner ? owner.toLowerCase() : "__no_owner__") === ownerFilter;
+  };
   const matchAssign = (r: KaizenRecommendation) => {
     if (assignFilter === "all") return true;
     const k = assignClass(r);
@@ -263,13 +300,14 @@ export default function KaizenList({
         (model === "all" || r.ma_hang_chinh === model) &&
         (stage === "all" || r.stage === stage) &&
         matchAssign(r) &&
+        matchOwner(r) &&
         (!q ||
           norm(
             `${r.id} ${r.cong_doan} ${r.ma_hang_chinh} ${r.stage} ${r.brand} ${r.type_vi} STT ${r.stt} ${r.ref_equipment.join(" ")} ${r.suggestion} ${assignments[r.id]?.owner ?? ""} ${assignments[r.id]?.status ?? ""}`
           ).includes(q))
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recs, type, brand, model, stage, query, onlySelected, selected, assignFilter, assignments]);
+  }, [recs, type, brand, model, stage, query, onlySelected, selected, assignFilter, ownerFilter, assignments]);
 
   // Top ưu tiên trong phần đã lọc (recs đã xếp theo hạng): giao việc TTKT theo đợt 10/20/50 thay vì cả trăm đề xuất.
   // Sắp xếp theo hạn chỉ đổi thứ tự HIỂN THỊ của phần đã cắt Top (Top vẫn là ưu tiên theo hạng):
@@ -303,7 +341,7 @@ export default function KaizenList({
   }, [filtered, top, sortMode, assignments]);
 
   const hasActiveFilter =
-    type !== "all" || brand !== "all" || model !== "all" || stage !== "all" || query.trim() !== "" || top !== "all" || assignFilter !== "all" || sortMode !== "rank";
+    type !== "all" || brand !== "all" || model !== "all" || stage !== "all" || query.trim() !== "" || top !== "all" || assignFilter !== "all" || sortMode !== "rank" || ownerFilter !== "";
   const resetFilters = () => {
     setType("all");
     setBrand("all");
@@ -313,6 +351,7 @@ export default function KaizenList({
     setTop("all");
     setAssignFilter("all");
     setSortMode("rank");
+    setOwnerFilter("");
     setOnlySelected(false);
   };
   const toggleSelected = (id: string) =>
@@ -388,6 +427,33 @@ export default function KaizenList({
               style={{ width: `${donePct}%` }}
             />
           </div>
+          {ownerStats.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                👤 Theo người phụ trách:
+              </span>
+              {ownerStats.map((o) => (
+                <button
+                  key={o.key}
+                  type="button"
+                  onClick={() =>
+                    setOwnerFilter((cur) => (cur === o.key ? "" : o.key))
+                  }
+                  title={`Bấm để chỉ xem phần việc của ${o.name}, bấm lại để xem tất cả`}
+                  className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border ${
+                    ownerFilter === o.key
+                      ? "border-amber-400 bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300"
+                      : o.overdue > 0
+                        ? "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300"
+                        : "border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300"
+                  }`}
+                >
+                  {o.name}: {o.total} việc · xong {o.done}
+                  {o.overdue > 0 ? ` · ⚠ quá hạn ${o.overdue}` : ""}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
       <div className="flex gap-2 flex-wrap mb-5 print:hidden">
