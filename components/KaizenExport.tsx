@@ -39,7 +39,15 @@ export type KaizenAssignment = { owner: string; deadline: string; status: string
 export function parseKaizenCsvAssignments(
   text: string,
   validIds: Set<string>,
-): { updates: Record<string, Partial<KaizenAssignment>>; skipped: number } | null {
+): {
+  updates: Record<string, Partial<KaizenAssignment>>;
+  skipped: number;
+  // Ô có điền nhưng không đọc được (hạn sai ngày kiểu 31/02/2027, trạng thái gõ lạ):
+  // trước đây các trường này bị bỏ qua lặng lẽ, trang vẫn báo nạp thành công nên
+  // người giao tưởng hạn/trạng thái đã lên web. Trả về để giao diện báo rõ.
+  invalidDeadlines: string[];
+  invalidStatuses: string[];
+} | null {
   const norm = (v: string) =>
     v
       .replace(/^\uFEFF/, "")
@@ -131,15 +139,21 @@ export function parseKaizenCsvAssignments(
   };
   const STATUS_MAP: Record<string, string> = {
     "chua xu ly": "Chưa xử lý",
+    "chua lam": "Chưa xử lý",
     "dang xu ly": "Đang xử lý",
+    "dang lam": "Đang xử lý",
+    "dang thuc hien": "Đang xử lý",
     "da xong": "Đã xong",
     xong: "Đã xong",
     "hoan thanh": "Đã xong",
     "da hoan thanh": "Đã xong",
+    "hoan tat": "Đã xong",
     "tam dung": "Tạm dừng",
   };
 
   const updates: Record<string, Partial<KaizenAssignment>> = {};
+  const invalidDeadlines: string[] = [];
+  const invalidStatuses: string[] = [];
   let skipped = 0;
   rows.slice(1).forEach((cells) => {
     const id = (cells[idCol] ?? "").trim();
@@ -150,10 +164,14 @@ export function parseKaizenCsvAssignments(
     const patch: Partial<KaizenAssignment> = {};
     const owner = ownerCol >= 0 ? (cells[ownerCol] ?? "").trim().replace(/\s+/g, " ") : "";
     if (owner) patch.owner = owner;
-    const deadline = deadlineCol >= 0 ? parseDeadline(cells[deadlineCol] ?? "") : "";
+    const deadlineRaw = deadlineCol >= 0 ? (cells[deadlineCol] ?? "").trim() : "";
+    const deadline = deadlineRaw ? parseDeadline(deadlineRaw) : "";
     if (deadline) patch.deadline = deadline;
-    const status = statusCol >= 0 ? (STATUS_MAP[norm(cells[statusCol] ?? "")] ?? "") : "";
+    else if (deadlineRaw) invalidDeadlines.push(`${id}: "${deadlineRaw}"`);
+    const statusRaw = statusCol >= 0 ? (cells[statusCol] ?? "").trim() : "";
+    const status = statusRaw ? (STATUS_MAP[norm(statusRaw)] ?? "") : "";
     if (status) patch.status = status;
+    else if (statusRaw) invalidStatuses.push(`${id}: "${statusRaw}"`);
     const note = noteCol >= 0 ? (cells[noteCol] ?? "").trim() : "";
     if (note) patch.note = note;
     if (Object.keys(patch).length === 0) {
@@ -163,7 +181,7 @@ export function parseKaizenCsvAssignments(
     // Mã trùng trong cùng file: dòng sau ghi đè từng trường, trường trống không xóa dòng trước.
     updates[id] = { ...updates[id], ...patch };
   });
-  return { updates, skipped };
+  return { updates, skipped, invalidDeadlines, invalidStatuses };
 }
 
 export function kaizenCsv(

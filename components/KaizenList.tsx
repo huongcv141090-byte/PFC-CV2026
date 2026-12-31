@@ -263,8 +263,22 @@ export default function KaizenList({
         return;
       }
       const n = Object.keys(parsed.updates).length;
+      // Ô hạn/trạng thái có điền nhưng không đọc được phải báo rõ kèm ví dụ, không
+      // bỏ qua lặng lẽ — nếu không, người giao tưởng phần đó đã lên web.
+      const invalidNote = [
+        parsed.invalidDeadlines.length > 0
+          ? `⚠ ${parsed.invalidDeadlines.length} ô Hạn không đọc được (${parsed.invalidDeadlines.slice(0, 3).join("; ")}${parsed.invalidDeadlines.length > 3 ? "; …" : ""}) — phần hạn đó chưa lên web, sửa trong file rồi nạp lại`
+          : "",
+        parsed.invalidStatuses.length > 0
+          ? `⚠ ${parsed.invalidStatuses.length} ô Trạng thái không nhận diện được (${parsed.invalidStatuses.slice(0, 3).join("; ")}${parsed.invalidStatuses.length > 3 ? "; …" : ""}) — dùng một trong: Chưa xử lý / Đang xử lý / Đã xong / Tạm dừng`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(". ");
       if (n === 0) {
-        setBackupMsg("CSV không có dòng phân công hợp lệ nào — không thay đổi gì.");
+        setBackupMsg(
+          `CSV không có dòng phân công hợp lệ nào — không thay đổi gì.${invalidNote ? ` ${invalidNote}.` : ""}`
+        );
         return;
       }
       const next = { ...assignments };
@@ -281,9 +295,10 @@ export default function KaizenList({
       // người phụ trách/hạn/trạng thái mới hơn đang có trên web.
       const changed = applyBulkAssignments(next, "lần nạp phân công từ CSV");
       setBackupMsg(
-        changed === 0
+        (changed === 0
           ? "CSV trùng nguyên phần phân công đang có — không thay đổi gì."
-          : `Đã nạp từ CSV: ${changed} mục thay đổi (file có ${n} dòng phân công hợp lệ${parsed.skipped > 0 ? `, bỏ qua ${parsed.skipped} dòng không khớp/trống` : ""}). Ô trống trong file giữ nguyên phần đã điền trên web. Nạp nhầm file thì bấm Hoàn tác.`
+          : `Đã nạp từ CSV: ${changed} mục thay đổi (file có ${n} dòng phân công hợp lệ${parsed.skipped > 0 ? `, bỏ qua ${parsed.skipped} dòng không khớp/trống` : ""}). Ô trống trong file giữ nguyên phần đã điền trên web. Nạp nhầm file thì bấm Hoàn tác.`) +
+          (invalidNote ? ` ${invalidNote}.` : "")
       );
     } catch {
       setBackupMsg("Không đọc được file — hãy chọn đúng file CSV giao việc đã xuất từ trang này.");
