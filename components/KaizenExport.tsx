@@ -18,13 +18,17 @@ const HEADERS = [
   "Người phụ trách",
   "Hạn hoàn thành",
   "Trạng thái",
+  "Ghi chú / kết quả",
 ];
 
 function cell(v: string | number): string {
   return `"${String(v).replace(/"/g, '""')}"`;
 }
 
-export type KaizenAssignment = { owner: string; deadline: string; status: string };
+// note = ghi chú/kết quả: phản hồi TTKT, lý do tạm dừng, kết quả đã thử — trước đây
+// phân công chỉ có người/hạn/trạng thái nên phần phản hồi này không có chỗ ghi, cả trên
+// web lẫn trong CSV gửi TTKT, họp rà soát chỉ thấy trạng thái mà không biết vì sao.
+export type KaizenAssignment = { owner: string; deadline: string; status: string; note: string };
 
 // Chiều ngược của vòng giao việc: TTKT nhận CSV, điền Người phụ trách / Hạn / Trạng thái
 // trong Excel rồi gửi file lại — trước đây muốn cập nhật lên web phải gõ tay lại từng thẻ.
@@ -83,7 +87,8 @@ export function parseKaizenCsvAssignments(
   const ownerCol = col("nguoi phu trach");
   const deadlineCol = col("han hoan thanh");
   const statusCol = col("trang thai");
-  if (idCol < 0 || (ownerCol < 0 && deadlineCol < 0 && statusCol < 0)) return null;
+  const noteCol = col("ghi chu");
+  if (idCol < 0 || (ownerCol < 0 && deadlineCol < 0 && statusCol < 0 && noteCol < 0)) return null;
 
   const parseDeadline = (v: string): string => {
     const s = v.trim();
@@ -126,6 +131,8 @@ export function parseKaizenCsvAssignments(
     if (deadline) patch.deadline = deadline;
     const status = statusCol >= 0 ? (STATUS_MAP[norm(cells[statusCol] ?? "")] ?? "") : "";
     if (status) patch.status = status;
+    const note = noteCol >= 0 ? (cells[noteCol] ?? "").trim() : "";
+    if (note) patch.note = note;
     if (Object.keys(patch).length === 0) {
       skipped += 1;
       return;
@@ -161,6 +168,7 @@ export function kaizenCsv(
         assignments[r.id]?.owner ?? "",
         assignments[r.id]?.deadline ?? "",
         assignments[r.id]?.status ?? "",
+        assignments[r.id]?.note ?? "",
       ]
         .map(cell)
         .join(","),
@@ -212,7 +220,7 @@ export default function KaizenExport({
       </button>
       <p className="text-xs text-slate-500 dark:text-slate-400">
         {note ??
-          "Xuất đúng phần đang lọc/tìm ở trên. Kèm 3 cột trống Người phụ trách / Hạn hoàn thành / Trạng thái để giao việc cho TTKT ngay trong file."}
+          "Xuất đúng phần đang lọc/tìm ở trên. Kèm cột Người phụ trách / Hạn hoàn thành / Trạng thái / Ghi chú - kết quả để giao việc và nhận phản hồi TTKT ngay trong file."}
       </p>
     </div>
   );

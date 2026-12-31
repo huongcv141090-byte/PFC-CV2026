@@ -75,7 +75,18 @@ export default function KaizenList({
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem("pfc-kaizen-assignments");
-      if (raw) setAssignments(JSON.parse(raw) as Record<string, KaizenAssignment>);
+      if (raw) {
+        // Bản cũ chưa có trường note (ghi chú/kết quả): bổ sung chuỗi rỗng khi nạp.
+        const parsed = JSON.parse(raw) as Record<string, Partial<KaizenAssignment>>;
+        setAssignments(
+          Object.fromEntries(
+            Object.entries(parsed).map(([id, a]) => [
+              id,
+              { owner: a?.owner ?? "", deadline: a?.deadline ?? "", status: a?.status ?? "", note: a?.note ?? "" },
+            ])
+          )
+        );
+      }
       const undoRaw = window.localStorage.getItem("pfc-kaizen-assignments-undo");
       if (undoRaw) {
         const snap = JSON.parse(undoRaw) as {
@@ -106,7 +117,7 @@ export default function KaizenList({
   }, [assignments, assignmentsLoaded]);
   const setAssignment = (id: string, patch: Partial<KaizenAssignment>) =>
     setAssignments((prev) => {
-      const base: KaizenAssignment = prev[id] ?? { owner: "", deadline: "", status: "" };
+      const base: KaizenAssignment = prev[id] ?? { owner: "", deadline: "", status: "", note: "" };
       return { ...prev, [id]: { ...base, ...patch } };
     });
   // Áp dụng một lần ghi đè hàng loạt kèm bản chụp hoàn tác. Trả về số mục THẬT SỰ thay đổi
@@ -121,6 +132,7 @@ export default function KaizenList({
         owner: a?.owner ?? "",
         deadline: a?.deadline ?? "",
         status: a?.status ?? "",
+        note: a?.note ?? "",
       });
     const ids = new Set([...Object.keys(assignments), ...Object.keys(next)]);
     let changed = 0;
@@ -161,7 +173,7 @@ export default function KaizenList({
   // đổi máy, đổi trình duyệt hay xóa dữ liệu duyệt web là mất toàn bộ người phụ trách/hạn/trạng thái.
   // File sao lưu khóa theo mã kz- bền vững nên khôi phục đúng đề xuất kể cả sau khi xếp hạng lại.
   const filledAssignments = Object.fromEntries(
-    Object.entries(assignments).filter(([, a]) => a.owner.trim() || a.deadline || a.status)
+    Object.entries(assignments).filter(([, a]) => a.owner.trim() || a.deadline || a.status || a.note?.trim())
   );
   const exportBackup = () => {
     const now = new Date();
@@ -210,7 +222,8 @@ export default function KaizenList({
             ? a.deadline
             : "";
         const status = typeof a.status === "string" && statuses.includes(a.status) ? a.status : "";
-        if (owner.trim() || deadline || status) clean[id] = { owner, deadline, status };
+        const note = typeof a.note === "string" ? a.note : "";
+        if (owner.trim() || deadline || status || note.trim()) clean[id] = { owner, deadline, status, note };
         else skipped += 1;
       });
       const n = Object.keys(clean).length;
@@ -260,6 +273,7 @@ export default function KaizenList({
           owner: "",
           deadline: "",
           status: "",
+          note: "",
         };
         next[id] = { ...base, ...patch };
       });
@@ -426,7 +440,7 @@ export default function KaizenList({
         matchOwner(r) &&
         (!q ||
           norm(
-            `${r.id} ${r.cong_doan} ${r.ma_hang_chinh} ${r.stage} ${r.brand} ${r.type_vi} STT ${r.stt} ${r.ref_equipment.join(" ")} ${r.suggestion} ${assignments[r.id]?.owner ?? ""} ${assignments[r.id]?.status ?? ""}`
+            `${r.id} ${r.cong_doan} ${r.ma_hang_chinh} ${r.stage} ${r.brand} ${r.type_vi} STT ${r.stt} ${r.ref_equipment.join(" ")} ${r.suggestion} ${assignments[r.id]?.owner ?? ""} ${assignments[r.id]?.status ?? ""} ${assignments[r.id]?.note ?? ""}`
           ).includes(q))
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -857,6 +871,7 @@ export default function KaizenList({
                     owner: bulkOwner.trim() || assignments[r.id]?.owner || "",
                     deadline: bulkDeadline || assignments[r.id]?.deadline || "",
                     status: assignments[r.id]?.status || "Chưa xử lý",
+                    note: assignments[r.id]?.note || "",
                   };
                 });
                 // Gán nhanh ghi đè người phụ trách/hạn của cả phần đã chọn trong một lần
@@ -892,7 +907,7 @@ export default function KaizenList({
           <KaizenExport
             recs={selectedRecs}
             label={`Xuất CSV ${selected.size} đề xuất đã chọn (mở bằng Excel)`}
-            note="Chỉ xuất đúng các đề xuất đã tích chọn, kèm 3 cột trống Người phụ trách / Hạn hoàn thành / Trạng thái. Bấm Sao chép link bộ lọc để gửi TTKT: link mở thẳng đúng phần đã chọn, không lẫn cả danh sách."
+            note="Chỉ xuất đúng các đề xuất đã tích chọn, kèm cột Người phụ trách / Hạn hoàn thành / Trạng thái / Ghi chú - kết quả. Bấm Sao chép link bộ lọc để gửi TTKT: link mở thẳng đúng phần đã chọn, không lẫn cả danh sách."
             suffix="-da-chon"
             assignments={assignments}
           />
@@ -1039,7 +1054,7 @@ export default function KaizenList({
             <div className="print:hidden">
               <KaizenAiAnalysis rec={r} settings={aiSettings} />
             </div>
-            {!selected.has(r.id) && assignClass(r).assigned && (
+            {!selected.has(r.id) && (assignClass(r).assigned || assignments[r.id]?.note?.trim()) && (
               <p
                 className={`print:hidden mt-3 text-[11px] font-semibold rounded-lg px-3 py-2 border ${
                   assignClass(r).overdue
@@ -1053,6 +1068,7 @@ export default function KaizenList({
                   ? ` · hạn ${assignments[r.id].deadline.split("-").reverse().join("/")}`
                   : ""}
                 {assignments[r.id]?.status ? ` · ${assignments[r.id].status}` : ""}
+                {assignments[r.id]?.note?.trim() ? ` · 📝 ${assignments[r.id].note.trim()}` : ""}
               </p>
             )}
             {selected.has(r.id) && (
@@ -1084,6 +1100,13 @@ export default function KaizenList({
                   <option value="Đã xong">Đã xong</option>
                   <option value="Tạm dừng">Tạm dừng</option>
                 </select>
+                <input
+                  value={assignments[r.id]?.note ?? ""}
+                  onChange={(e) => setAssignment(r.id, { note: e.target.value })}
+                  placeholder="Ghi chú / kết quả (phản hồi TTKT, lý do tạm dừng…)"
+                  className="border border-amber-300 dark:border-amber-800 rounded-lg px-2 py-1.5 text-xs bg-white dark:bg-slate-900 flex-1 min-w-52"
+                  aria-label={`Ghi chú kết quả đề xuất hạng ${r.rank}`}
+                />
               </div>
             )}
             <p className="hidden print:block text-xs text-slate-700 mt-3">
@@ -1093,6 +1116,9 @@ export default function KaizenList({
                 ? assignments[r.id].deadline.split("-").reverse().join("/")
                 : "____/____/________"}
               &nbsp;&nbsp; Trạng thái: {assignments[r.id]?.status || "______________________"}
+              <br />
+              Ghi chú / kết quả:{" "}
+              {assignments[r.id]?.note?.trim() || "________________________________________"}
             </p>
           </article>
         ))}
