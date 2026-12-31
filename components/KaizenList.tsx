@@ -772,7 +772,7 @@ export default function KaizenList({
         </label>
         <label
           className="text-xs font-semibold px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-          title="Nạp Người phụ trách / Hạn / Trạng thái từ file CSV giao việc TTKT đã điền trong Excel và gửi lại (gộp theo mã kz-, ô trống giữ nguyên phần đã điền trên web)"
+          title="Nạp Người phụ trách / Hạn / Trạng thái / Ghi chú từ file CSV giao việc TTKT đã điền trong Excel và gửi lại (gộp theo mã kz-, ô trống giữ nguyên phần đã điền trên web; Excel tiếng Việt lưu CSV ngăn cột bằng dấu chấm phẩy vẫn nạp được)"
         >
           📥 Nạp phân công từ CSV TTKT gửi lại
           <input

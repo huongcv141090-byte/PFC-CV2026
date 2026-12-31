@@ -50,12 +50,35 @@ export function parseKaizenCsvAssignments(
       .trim()
       .toLowerCase()
       .replace(/\s+/g, " ");
-  // Tách CSV đúng chuẩn: ô bọc ngoặc kép chứa dấu phẩy/xuống dòng, "" là một ngoặc kép.
+  const src = text.replace(/^\uFEFF/, "");
+  // Excel theo vùng tiếng Việt dùng dấu chấm phẩy làm dấu phân cách cột (dấu phẩy là
+  // dấu thập phân), nên TTKT mở CSV, điền rồi Lưu thành CSV là file quay về ngăn cột
+  // bằng ";" thay vì "," — bộ đọc chỉ nhận dấu phẩy sẽ báo "không đúng định dạng" dù
+  // file hoàn toàn đúng. Tự nhận dấu phân cách từ dòng tiêu đề: đếm , ; và tab NẰM
+  // NGOÀI ngoặc kép (tiêu đề cột mã đề xuất có dấu phẩy trong ngoặc kép, không tính).
+  const detectDelimiter = (): string => {
+    const counts: Record<string, number> = { ",": 0, ";": 0, "\t": 0 };
+    let quoted = false;
+    for (let i = 0; i < src.length; i += 1) {
+      const ch = src[i];
+      if (ch === '"') {
+        if (quoted && src[i + 1] === '"') i += 1;
+        else quoted = !quoted;
+      } else if (!quoted && (ch === "\n" || ch === "\r")) break;
+      else if (!quoted && ch in counts) counts[ch] += 1;
+    }
+    return counts[";"] > counts[","] && counts[";"] >= counts["\t"]
+      ? ";"
+      : counts["\t"] > counts[","]
+        ? "\t"
+        : ",";
+  };
+  const delimiter = detectDelimiter();
+  // Tách CSV đúng chuẩn: ô bọc ngoặc kép chứa dấu phân cách/xuống dòng, "" là một ngoặc kép.
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
   let inQuotes = false;
-  const src = text.replace(/^\uFEFF/, "");
   for (let i = 0; i < src.length; i += 1) {
     const ch = src[i];
     if (inQuotes) {
@@ -66,7 +89,7 @@ export function parseKaizenCsvAssignments(
         } else inQuotes = false;
       } else field += ch;
     } else if (ch === '"') inQuotes = true;
-    else if (ch === ",") {
+    else if (ch === delimiter) {
       row.push(field);
       field = "";
     } else if (ch === "\n" || ch === "\r") {
