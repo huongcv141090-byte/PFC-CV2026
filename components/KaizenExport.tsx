@@ -257,6 +257,98 @@ export function buildKaizenReminder(
   return parts.join("\n");
 }
 
+// Báo cáo tiến độ để dán vào nhóm quản lý / họp tuần: bản nhắc việc chỉ gồm mục
+// quá hạn + đến hạn (để nhắc người phụ trách), còn báo cáo lên cấp trên cần bức tranh
+// toàn cục — đã giao bao nhiêu, xong bao nhiêu %, ai đang ôm việc và trễ nhất ở đâu.
+// Trước đây muốn báo cáo phải đọc thanh tiến độ rồi gõ tay lại từng số, dễ chép sai.
+// Số liệu tính ĐÚNG theo cùng định nghĩa với thanh tiến độ trên web (đã giao = có
+// người phụ trách/hạn/trạng thái; quá hạn/đến hạn loại mục đã xong) để bản dán ra
+// không lệch với số anh nhìn thấy trên trang. today dạng YYYY-MM-DD.
+export function buildKaizenProgressReport(
+  recs: KaizenRecommendation[],
+  assignments: Record<string, KaizenAssignment>,
+  today: string,
+): string {
+  const [ty, tm, td] = today.split("-").map(Number);
+  const in7 = new Date(Date.UTC(ty, tm - 1, td + 7));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const in7Str = `${in7.getUTCFullYear()}-${pad(in7.getUTCMonth() + 1)}-${pad(in7.getUTCDate())}`;
+  const fmt = (iso: string) => iso.split("-").reverse().join("/");
+  let assigned = 0;
+  let overdue = 0;
+  let dueSoon = 0;
+  const byStatus: Record<string, number> = {};
+  const byOwner = new Map<
+    string,
+    { name: string; total: number; done: number; overdue: number }
+  >();
+  const overdueRecs: KaizenRecommendation[] = [];
+  recs.forEach((r) => {
+    const a = assignments[r.id];
+    const isAssigned = Boolean(a && (a.owner.trim() || a.deadline || a.status));
+    if (!isAssigned || !a) return;
+    assigned += 1;
+    if (a.status) byStatus[a.status] = (byStatus[a.status] ?? 0) + 1;
+    const isOverdue = a.status !== "Đã xong" && Boolean(a.deadline) && a.deadline < today;
+    if (isOverdue) {
+      overdue += 1;
+      overdueRecs.push(r);
+    } else if (
+      a.status !== "Đã xong" &&
+      a.deadline &&
+      a.deadline >= today &&
+      a.deadline <= in7Str
+    )
+      dueSoon += 1;
+    const owner = a.owner.trim();
+    const key = owner ? owner.toLowerCase() : "__no_owner__";
+    const entry =
+      byOwner.get(key) ??
+      { name: owner || "Chưa ghi người phụ trách", total: 0, done: 0, overdue: 0 };
+    entry.total += 1;
+    if (a.status === "Đã xong") entry.done += 1;
+    if (isOverdue) entry.overdue += 1;
+    byOwner.set(key, entry);
+  });
+  if (assigned === 0) return "";
+  const done = byStatus["Đã xong"] ?? 0;
+  const donePct = Math.round((done / assigned) * 100);
+  const parts = [
+    `Báo cáo tiến độ kaizen PFC (ngày ${fmt(today)}):`,
+    `- Đã giao: ${assigned}/${recs.length} đề xuất · Đã xong: ${done} (${donePct}% phần đã giao)`,
+    `- Đang xử lý: ${byStatus["Đang xử lý"] ?? 0} · Chưa xử lý: ${byStatus["Chưa xử lý"] ?? 0} · Tạm dừng: ${byStatus["Tạm dừng"] ?? 0}`,
+    `- ⚠ Quá hạn: ${overdue} · Đến hạn trong 7 ngày: ${dueSoon} · Chưa phân công: ${recs.length - assigned}`,
+    "Theo người phụ trách:",
+    ...Array.from(byOwner.values())
+      .sort(
+        (a, b) =>
+          b.overdue - a.overdue || b.total - a.total || a.name.localeCompare(b.name, "vi"),
+      )
+      .map(
+        (o) =>
+          `- ${o.name}: ${o.total} việc · xong ${o.done}${o.overdue > 0 ? ` · ⚠ quá hạn ${o.overdue}` : ""}`,
+      ),
+  ];
+  if (overdueRecs.length > 0) {
+    const top = [...overdueRecs]
+      .sort(
+        (a, b) =>
+          assignments[a.id].deadline.localeCompare(assignments[b.id].deadline) ||
+          a.rank - b.rank,
+      )
+      .slice(0, 5);
+    parts.push(
+      `Quá hạn lâu nhất (${top.length}/${overdueRecs.length}):`,
+      ...top.map((r) => {
+        const a = assignments[r.id];
+        const owner = a.owner.trim() || "chưa ghi người phụ trách";
+        return `- Hạn ${fmt(a.deadline)} · ${owner} · hạng ${r.rank}: ${r.cong_doan} (${r.brand} · ${r.ma_hang_chinh} · STT ${r.stt}) · ${r.id}\n  https://pfc-cv2026.vercel.app/kaizen?chon=${r.id}&chi=da-chon`;
+      }),
+    );
+  }
+  return parts.join("\n");
+}
+
 export function kaizenCsv(
   recs: KaizenRecommendation[],
   assignments: Record<string, KaizenAssignment> = {},
