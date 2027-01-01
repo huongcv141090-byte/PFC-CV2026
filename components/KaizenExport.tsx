@@ -47,6 +47,10 @@ export function parseKaizenCsvAssignments(
   // người giao tưởng hạn/trạng thái đã lên web. Trả về để giao diện báo rõ.
   invalidDeadlines: string[];
   invalidStatuses: string[];
+  // Cùng một mã kz- xuất hiện nhiều dòng với giá trị khác nhau (TTKT sao chép dòng
+  // rồi sửa một bản): dòng sau thắng từng trường, nhưng phải báo rõ để người giao
+  // kiểm tra bản nào đúng thay vì âm thầm lấy dòng sau.
+  duplicateConflicts: string[];
 } | null {
   const norm = (v: string) =>
     v
@@ -126,10 +130,17 @@ export function parseKaizenCsvAssignments(
     let y = 0;
     let m = 0;
     let d = 0;
-    const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-    const vn = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+    // Excel có thể xuất thêm giờ (20/01/2027 0:00) hoặc năm 2 số (20/01/27)
+    // tùy định dạng ô ở máy TTKT — nhận cả hai, năm 2 số hiểu là 20xx.
+    const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?$/);
+    const vn = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})(?: \d{1,2}:\d{2}(?::\d{2})?)?$/);
     if (iso) [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
-    else if (vn) [d, m, y] = [Number(vn[1]), Number(vn[2]), Number(vn[3])];
+    else if (vn)
+      [d, m, y] = [
+        Number(vn[1]),
+        Number(vn[2]),
+        vn[3].length === 2 ? 2000 + Number(vn[3]) : Number(vn[3]),
+      ];
     else return "";
     const dt = new Date(Date.UTC(y, m - 1, d));
     if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d)
@@ -154,6 +165,13 @@ export function parseKaizenCsvAssignments(
   const updates: Record<string, Partial<KaizenAssignment>> = {};
   const invalidDeadlines: string[] = [];
   const invalidStatuses: string[] = [];
+  const duplicateConflicts: string[] = [];
+  const FIELD_LABEL: Record<keyof KaizenAssignment, string> = {
+    owner: "Người phụ trách",
+    deadline: "Hạn",
+    status: "Trạng thái",
+    note: "Ghi chú",
+  };
   let skipped = 0;
   rows.slice(1).forEach((cells) => {
     const id = (cells[idCol] ?? "").trim();
@@ -178,10 +196,21 @@ export function parseKaizenCsvAssignments(
       skipped += 1;
       return;
     }
-    // Mã trùng trong cùng file: dòng sau ghi đè từng trường, trường trống không xóa dòng trước.
-    updates[id] = { ...updates[id], ...patch };
+    // Mã trùng trong cùng file: dòng sau ghi đè từng trường, trường trống không xóa
+    // dòng trước — nhưng trường nào hai dòng ghi khác nhau thì ghi lại xung đột để
+    // giao diện báo rõ (dòng sau đang thắng), tránh giao nhầm người/hạn lặng lẽ.
+    const prev = updates[id];
+    if (prev) {
+      (Object.keys(patch) as (keyof KaizenAssignment)[]).forEach((k) => {
+        if (prev[k] && patch[k] && prev[k] !== patch[k])
+          duplicateConflicts.push(
+            `${id}: ${FIELD_LABEL[k]} "${prev[k]}" ≠ "${patch[k]}" (đang lấy dòng sau)`
+          );
+      });
+    }
+    updates[id] = { ...prev, ...patch };
   });
-  return { updates, skipped, invalidDeadlines, invalidStatuses };
+  return { updates, skipped, invalidDeadlines, invalidStatuses, duplicateConflicts };
 }
 
 export function kaizenCsv(

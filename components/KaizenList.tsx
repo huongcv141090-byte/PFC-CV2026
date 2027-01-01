@@ -272,6 +272,9 @@ export default function KaizenList({
         parsed.invalidStatuses.length > 0
           ? `⚠ ${parsed.invalidStatuses.length} ô Trạng thái không nhận diện được (${parsed.invalidStatuses.slice(0, 3).join("; ")}${parsed.invalidStatuses.length > 3 ? "; …" : ""}) — dùng một trong: Chưa xử lý / Đang xử lý / Đã xong / Tạm dừng`
           : "",
+        parsed.duplicateConflicts.length > 0
+          ? `⚠ ${parsed.duplicateConflicts.length} chỗ trùng mã ghi khác nhau trong cùng file (${parsed.duplicateConflicts.slice(0, 3).join("; ")}${parsed.duplicateConflicts.length > 3 ? "; …" : ""}) — kiểm tra lại bản đúng trong file rồi nạp lại nếu cần`
+          : "",
       ]
         .filter(Boolean)
         .join(". ");
