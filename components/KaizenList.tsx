@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { KaizenRecommendation } from "@/lib/data-server";
 import KaizenAiAnalysis from "./KaizenAiAnalysis";
 import KaizenExport, {
+  buildKaizenReminder,
   parseKaizenCsvAssignments,
   type KaizenAssignment,
 } from "./KaizenExport";
@@ -72,6 +73,9 @@ export default function KaizenList({
   // Cũng không đưa lên URL vì phụ thuộc dữ liệu phân công cục bộ. "__no_owner__" = đã giao
   // (có hạn/trạng thái) nhưng chưa ghi người phụ trách.
   const [ownerFilter, setOwnerFilter] = useState("");
+  // Sao chép bản nhắc việc (quá hạn + đến hạn 7 ngày) để dán vào nhóm chat TTKT,
+  // thay vì gõ tay từng mục kèm hạn/link khi nhắc người phụ trách.
+  const [reminderCopied, setReminderCopied] = useState(false);
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem("pfc-kaizen-assignments");
@@ -572,6 +576,33 @@ export default function KaizenList({
                 {chip.label}
               </button>
             ))}
+            {(assignCounts.overdue > 0 || assignCounts.dueSoon > 0) && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const now = new Date();
+                  const pad = (n: number) => String(n).padStart(2, "0");
+                  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+                  const text = buildKaizenReminder(recs, assignments, today);
+                  if (!text) return;
+                  try {
+                    await navigator.clipboard.writeText(text);
+                    setReminderCopied(true);
+                    setTimeout(() => setReminderCopied(false), 2500);
+                  } catch {
+                    setBackupMsg(
+                      "Trình duyệt không cho sao chép tự động — anh lọc Quá hạn / Đến hạn trong 7 ngày rồi xuất CSV để gửi TTKT nhé."
+                    );
+                  }
+                }}
+                title="Sao chép danh sách quá hạn + đến hạn trong 7 ngày (kèm người phụ trách, hạn, link từng mục) để dán vào nhóm chat TTKT"
+                className="text-[11px] font-semibold px-2.5 py-1 rounded-full border border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300"
+              >
+                {reminderCopied
+                  ? "✓ Đã sao chép bản nhắc việc"
+                  : `📋 Sao chép bản nhắc việc (${assignCounts.overdue + assignCounts.dueSoon})`}
+              </button>
+            )}
           </div>
           <div
             className="mt-2 h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"

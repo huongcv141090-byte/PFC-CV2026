@@ -213,6 +213,50 @@ export function parseKaizenCsvAssignments(
   return { updates, skipped, invalidDeadlines, invalidStatuses, duplicateConflicts };
 }
 
+// Bản nhắc việc để dán vào nhóm chat TTKT (Bitrix/Zalo): thanh tiến độ trên web cho
+// thấy mục quá hạn/đến hạn, nhưng muốn nhắc người phụ trách vẫn phải gõ tay từng mục
+// kèm hạn và link. Hàm này gom đúng hai nhóm cần nhắc — quá hạn trước, rồi đến hạn
+// trong 7 ngày — xếp theo hạn gần nhất, mỗi dòng kèm người phụ trách, hạng, công đoạn,
+// mã hàng/STT, trạng thái, mã kz- và link mở đúng thẻ. Mục đã xong không nhắc.
+// today dạng YYYY-MM-DD (giờ máy người xem) để so sánh chuỗi trực tiếp.
+export function buildKaizenReminder(
+  recs: KaizenRecommendation[],
+  assignments: Record<string, KaizenAssignment>,
+  today: string,
+): string {
+  const [ty, tm, td] = today.split("-").map(Number);
+  const in7 = new Date(Date.UTC(ty, tm - 1, td + 7));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const in7Str = `${in7.getUTCFullYear()}-${pad(in7.getUTCMonth() + 1)}-${pad(in7.getUTCDate())}`;
+  const fmt = (iso: string) => iso.split("-").reverse().join("/");
+  const line = (r: KaizenRecommendation) => {
+    const a = assignments[r.id];
+    const owner = a.owner.trim() || "chưa ghi người phụ trách";
+    const status = a.status ? ` · ${a.status}` : "";
+    return `- Hạn ${fmt(a.deadline)} · ${owner} · hạng ${r.rank}: ${r.cong_doan} (${r.brand} · ${r.ma_hang_chinh} · STT ${r.stt})${status} · ${r.id}\n  https://pfc-cv2026.vercel.app/kaizen?chon=${r.id}&chi=da-chon`;
+  };
+  const due = recs
+    .filter((r) => {
+      const a = assignments[r.id];
+      return a && a.deadline && a.status !== "Đã xong" && a.deadline <= in7Str;
+    })
+    .sort(
+      (a, b) =>
+        assignments[a.id].deadline.localeCompare(assignments[b.id].deadline) ||
+        a.rank - b.rank,
+    );
+  const overdue = due.filter((r) => assignments[r.id].deadline < today);
+  const dueSoon = due.filter((r) => assignments[r.id].deadline >= today);
+  if (due.length === 0) return "";
+  const parts = [`Nhắc việc kaizen PFC (ngày ${fmt(today)}):`];
+  if (overdue.length > 0)
+    parts.push(`⚠ Quá hạn (${overdue.length}):`, ...overdue.map(line));
+  if (dueSoon.length > 0)
+    parts.push(`Đến hạn trong 7 ngày (${dueSoon.length}):`, ...dueSoon.map(line));
+  parts.push("Anh/chị phụ trách cập nhật trạng thái + ghi chú kết quả giúp em nhé.");
+  return parts.join("\n");
+}
+
 export function kaizenCsv(
   recs: KaizenRecommendation[],
   assignments: Record<string, KaizenAssignment> = {},
