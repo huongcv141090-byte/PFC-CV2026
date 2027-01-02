@@ -6,7 +6,9 @@ import KaizenAiAnalysis from "./KaizenAiAnalysis";
 import KaizenExport, {
   buildKaizenProgressReport,
   buildKaizenReminder,
+  kaizenOwnerKey,
   parseKaizenCsvAssignments,
+  preferredKaizenOwnerName,
   type KaizenAssignment,
 } from "./KaizenExport";
 import type { KaizenAiSettings } from "./KaizenAiSettings";
@@ -418,9 +420,11 @@ export default function KaizenList({
     });
     return { ...c, byStatus };
   }, [recs, assignClass]);
-  // Tải việc theo người phụ trách: gom phần đã giao theo tên (không phân biệt hoa/thường,
-  // bỏ khoảng trắng thừa), đếm tổng/đã xong/quá hạn từng người; xếp người quá hạn nhiều
-  // nhất lên trước để họp rà soát xử lý đúng người đang trễ nhất trước.
+  // Tải việc theo người phụ trách: gom phần đã giao theo tên đã chuẩn hóa (không phân
+  // biệt dấu/hoa-thường/khoảng trắng thừa — "Tuấn" trên web và "Tuan" trong CSV TTKT
+  // là cùng một người, không tách thành hai chip), đếm tổng/đã xong/quá hạn từng
+  // người; xếp người quá hạn nhiều nhất lên trước để họp rà soát xử lý đúng người
+  // đang trễ nhất trước. Tên hiển thị ưu tiên biến thể có dấu.
   const ownerStats = useMemo(() => {
     const byOwner = new Map<
       string,
@@ -430,10 +434,11 @@ export default function KaizenList({
       const k = assignClass(r);
       if (!k.assigned) return;
       const owner = (assignments[r.id]?.owner ?? "").trim();
-      const key = owner ? owner.toLowerCase() : "__no_owner__";
+      const key = owner ? kaizenOwnerKey(owner) : "__no_owner__";
       const entry =
         byOwner.get(key) ??
         { key, name: owner || "Chưa ghi người phụ trách", total: 0, done: 0, overdue: 0 };
+      if (owner) entry.name = preferredKaizenOwnerName(entry.name, owner);
       entry.total += 1;
       if (k.status === "Đã xong") entry.done += 1;
       if (k.overdue) entry.overdue += 1;
@@ -447,7 +452,7 @@ export default function KaizenList({
     if (!ownerFilter) return true;
     if (!assignClass(r).assigned) return false;
     const owner = (assignments[r.id]?.owner ?? "").trim();
-    return (owner ? owner.toLowerCase() : "__no_owner__") === ownerFilter;
+    return (owner ? kaizenOwnerKey(owner) : "__no_owner__") === ownerFilter;
   };
   const matchAssign = (r: KaizenRecommendation) => {
     if (assignFilter === "all") return true;
@@ -560,9 +565,20 @@ export default function KaizenList({
     assignCounts.assigned > 0
       ? Math.round((doneCount / assignCounts.assigned) * 100)
       : 0;
+  // Tên người phụ trách đã dùng, để ô điền gợi ý chọn lại đúng cách viết cũ thay vì
+  // sinh thêm biến thể (có dấu/không dấu) cho cùng một người.
+  const knownOwners = ownerStats
+    .filter((o) => o.key !== "__no_owner__")
+    .map((o) => o.name)
+    .sort((a, b) => a.localeCompare(b, "vi"));
 
   return (
     <div>
+      <datalist id="pfc-kaizen-owners">
+        {knownOwners.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
       {assignmentsLoaded && assignCounts.assigned > 0 && (
         <div className="mb-5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 print:hidden">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -945,6 +961,7 @@ export default function KaizenList({
               value={bulkOwner}
               onChange={(e) => setBulkOwner(e.target.value)}
               placeholder="Người phụ trách"
+              list="pfc-kaizen-owners"
               className="border border-amber-300 dark:border-amber-800 rounded-lg px-2 py-1.5 text-xs bg-white dark:bg-slate-900"
               aria-label="Người phụ trách gán nhanh cho phần đã chọn"
             />
@@ -1178,6 +1195,7 @@ export default function KaizenList({
                   value={assignments[r.id]?.owner ?? ""}
                   onChange={(e) => setAssignment(r.id, { owner: e.target.value })}
                   placeholder="Người phụ trách"
+                  list="pfc-kaizen-owners"
                   className="border border-amber-300 dark:border-amber-800 rounded-lg px-2 py-1.5 text-xs bg-white dark:bg-slate-900 min-w-36"
                   aria-label={`Người phụ trách đề xuất hạng ${r.rank}`}
                 />

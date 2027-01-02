@@ -30,6 +30,33 @@ function cell(v: string | number): string {
 // web lẫn trong CSV gửi TTKT, họp rà soát chỉ thấy trạng thái mà không biết vì sao.
 export type KaizenAssignment = { owner: string; deadline: string; status: string; note: string };
 
+// Khóa nhận diện người phụ trách: cùng một người rất dễ bị gõ khác nhau giữa các
+// nguồn — trên web gõ "Tuấn", TTKT điền CSV không dấu thành "Tuan", gán nhanh gõ
+// "TUẤN" hay thừa khoảng trắng. Nếu gom tải việc theo đúng chuỗi gốc thì một người
+// bị tách thành hai ba chip "theo người phụ trách", lọc theo một chip sót phần việc
+// ghi ở biến thể kia, báo cáo tiến độ cũng tách đôi. Chuẩn hóa bỏ dấu/hoa-thường/
+// khoảng trắng thừa để gom về một người; tên hiển thị ưu tiên biến thể có dấu.
+export function kaizenOwnerKey(owner: string): string {
+  return owner
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
+export function preferredKaizenOwnerName(current: string, candidate: string): string {
+  const clean = candidate.trim().replace(/\s+/g, " ");
+  if (!current) return clean;
+  if (!clean) return current;
+  // Ưu tiên biến thể có dấu tiếng Việt (đọc đúng tên trong họp/báo cáo) hơn bản
+  // không dấu; cùng mức thì giữ tên đang hiển thị để không nhảy qua lại.
+  const diacritics = (v: string) => (v.match(/[^\x00-\x7F]/g) ?? []).length;
+  return diacritics(clean) > diacritics(current) ? clean : current;
+}
+
 // Chiều ngược của vòng giao việc: TTKT nhận CSV, điền Người phụ trách / Hạn / Trạng thái
 // trong Excel rồi gửi file lại — trước đây muốn cập nhật lên web phải gõ tay lại từng thẻ.
 // Hàm này đọc đúng file CSV đã xuất từ trang này (khóa theo mã kz- bền vững) và trả về
@@ -336,10 +363,11 @@ export function buildKaizenProgressReport(
     )
       dueSoon += 1;
     const owner = a.owner.trim();
-    const key = owner ? owner.toLowerCase() : "__no_owner__";
+    const key = owner ? kaizenOwnerKey(owner) : "__no_owner__";
     const entry =
       byOwner.get(key) ??
       { name: owner || "Chưa ghi người phụ trách", total: 0, done: 0, overdue: 0 };
+    if (owner) entry.name = preferredKaizenOwnerName(entry.name, owner);
     entry.total += 1;
     if (a.status === "Đã xong") entry.done += 1;
     if (isOverdue) entry.overdue += 1;
