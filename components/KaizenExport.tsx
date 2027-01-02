@@ -215,8 +215,10 @@ export function parseKaizenCsvAssignments(
 
 // Bản nhắc việc để dán vào nhóm chat TTKT (Bitrix/Zalo): thanh tiến độ trên web cho
 // thấy mục quá hạn/đến hạn, nhưng muốn nhắc người phụ trách vẫn phải gõ tay từng mục
-// kèm hạn và link. Hàm này gom đúng hai nhóm cần nhắc — quá hạn trước, rồi đến hạn
-// trong 7 ngày — xếp theo hạn gần nhất, mỗi dòng kèm người phụ trách, hạng, công đoạn,
+// kèm hạn và link. Hàm này gom các nhóm cần nhắc — quá hạn trước, rồi đến hạn
+// trong 7 ngày, cuối cùng là đã giao nhưng thiếu người phụ trách/thiếu hạn (mục thiếu
+// hạn không bao giờ thành quá hạn nên trước đây lọt khỏi mọi bản nhắc; mục đã nằm ở
+// hai nhóm đầu không lặp lại) — xếp theo hạn gần nhất, mỗi dòng kèm người phụ trách, hạng, công đoạn,
 // mã hàng/STT, trạng thái, mã kz- và link mở đúng thẻ. Mục đã xong không nhắc.
 // today dạng YYYY-MM-DD (giờ máy người xem) để so sánh chuỗi trực tiếp.
 export function buildKaizenReminder(
@@ -247,12 +249,43 @@ export function buildKaizenReminder(
     );
   const overdue = due.filter((r) => assignments[r.id].deadline < today);
   const dueSoon = due.filter((r) => assignments[r.id].deadline >= today);
-  if (due.length === 0) return "";
+  const dueIds = new Set(due.map((r) => r.id));
+  const incomplete = recs
+    .filter((r) => {
+      const a = assignments[r.id];
+      const assigned = Boolean(a && (a.owner.trim() || a.deadline || a.status));
+      return (
+        assigned &&
+        a!.status !== "Đã xong" &&
+        (!a!.owner.trim() || !a!.deadline) &&
+        !dueIds.has(r.id)
+      );
+    })
+    .sort((a, b) => a.rank - b.rank);
+  if (due.length === 0 && incomplete.length === 0) return "";
+  const incompleteLine = (r: KaizenRecommendation) => {
+    const a = assignments[r.id];
+    const missing = [
+      a.owner.trim() ? "" : "thiếu người phụ trách",
+      a.deadline ? "" : "thiếu hạn",
+    ]
+      .filter(Boolean)
+      .join(" + ");
+    const owner = a.owner.trim() || "chưa ghi người phụ trách";
+    const deadline = a.deadline ? `Hạn ${fmt(a.deadline)}` : "chưa ghi hạn";
+    const status = a.status ? ` · ${a.status}` : "";
+    return `- ⚠ ${missing} · ${deadline} · ${owner} · hạng ${r.rank}: ${r.cong_doan} (${r.brand} · ${r.ma_hang_chinh} · STT ${r.stt})${status} · ${r.id}\n  https://pfc-cv2026.vercel.app/kaizen?chon=${r.id}&chi=da-chon`;
+  };
   const parts = [`Nhắc việc kaizen PFC (ngày ${fmt(today)}):`];
   if (overdue.length > 0)
     parts.push(`⚠ Quá hạn (${overdue.length}):`, ...overdue.map(line));
   if (dueSoon.length > 0)
     parts.push(`Đến hạn trong 7 ngày (${dueSoon.length}):`, ...dueSoon.map(line));
+  if (incomplete.length > 0)
+    parts.push(
+      `⚠ Đã giao nhưng thiếu người/hạn (${incomplete.length}) — bổ sung giúp em, mục thiếu hạn sẽ không bao giờ báo quá hạn:`,
+      ...incomplete.map(incompleteLine),
+    );
   parts.push("Anh/chị phụ trách cập nhật trạng thái + ghi chú kết quả giúp em nhé.");
   return parts.join("\n");
 }
@@ -277,6 +310,7 @@ export function buildKaizenProgressReport(
   let assigned = 0;
   let overdue = 0;
   let dueSoon = 0;
+  let incomplete = 0;
   const byStatus: Record<string, number> = {};
   const byOwner = new Map<
     string,
@@ -288,6 +322,7 @@ export function buildKaizenProgressReport(
     const isAssigned = Boolean(a && (a.owner.trim() || a.deadline || a.status));
     if (!isAssigned || !a) return;
     assigned += 1;
+    if (a.status !== "Đã xong" && (!a.owner.trim() || !a.deadline)) incomplete += 1;
     if (a.status) byStatus[a.status] = (byStatus[a.status] ?? 0) + 1;
     const isOverdue = a.status !== "Đã xong" && Boolean(a.deadline) && a.deadline < today;
     if (isOverdue) {
@@ -317,7 +352,7 @@ export function buildKaizenProgressReport(
     `Báo cáo tiến độ kaizen PFC (ngày ${fmt(today)}):`,
     `- Đã giao: ${assigned}/${recs.length} đề xuất · Đã xong: ${done} (${donePct}% phần đã giao)`,
     `- Đang xử lý: ${byStatus["Đang xử lý"] ?? 0} · Chưa xử lý: ${byStatus["Chưa xử lý"] ?? 0} · Tạm dừng: ${byStatus["Tạm dừng"] ?? 0}`,
-    `- ⚠ Quá hạn: ${overdue} · Đến hạn trong 7 ngày: ${dueSoon} · Chưa phân công: ${recs.length - assigned}`,
+    `- ⚠ Quá hạn: ${overdue} · Đến hạn trong 7 ngày: ${dueSoon}${incomplete > 0 ? ` · ⚠ Thiếu người/hạn: ${incomplete}` : ""} · Chưa phân công: ${recs.length - assigned}`,
     "Theo người phụ trách:",
     ...Array.from(byOwner.values())
       .sort(

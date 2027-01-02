@@ -382,18 +382,29 @@ export default function KaizenList({
       const a = assignments[r.id];
       const assigned = Boolean(a && (a.owner.trim() || a.deadline || a.status));
       const done = a?.status === "Đã xong";
+      const overdue = Boolean(assigned && !done && a!.deadline && a!.deadline < today);
+      const dueSoon = Boolean(
+        assigned && !done && a!.deadline && a!.deadline >= today && a!.deadline <= in7Str
+      );
+      // Đã giao nhưng thiếu người phụ trách hoặc thiếu hạn (chưa xong): mục thiếu hạn
+      // không bao giờ thành quá hạn/đến hạn nên lọt khỏi bản nhắc việc và mọi rà soát
+      // theo hạn; mục thiếu người thì nhắc việc không biết nhắc ai. Gán nhanh để trống
+      // người/hạn vẫn ghi trạng thái "Chưa xử lý" nên nhóm này có thật, không phải lý thuyết.
+      const incomplete = Boolean(assigned && !done && (!a!.owner.trim() || !a!.deadline));
       return {
         assigned,
-        overdue: Boolean(assigned && !done && a!.deadline && a!.deadline < today),
-        dueSoon: Boolean(
-          assigned && !done && a!.deadline && a!.deadline >= today && a!.deadline <= in7Str
-        ),
+        overdue,
+        dueSoon,
+        incomplete,
+        // Phần thiếu người/hạn chưa nằm trong nhóm quá hạn/đến hạn: cộng vào số mục
+        // của bản nhắc việc mà không đếm trùng mục đã được nhắc ở hai nhóm kia.
+        reminderExtra: incomplete && !overdue && !dueSoon,
         status: a?.status ?? "",
       };
     };
   }, [assignments]);
   const assignCounts = useMemo(() => {
-    const c = { assigned: 0, unassigned: 0, overdue: 0, dueSoon: 0 };
+    const c = { assigned: 0, unassigned: 0, overdue: 0, dueSoon: 0, incomplete: 0, reminderExtra: 0 };
     const byStatus: Record<string, number> = {};
     recs.forEach((r) => {
       const k = assignClass(r);
@@ -401,6 +412,8 @@ export default function KaizenList({
       else c.unassigned += 1;
       if (k.overdue) c.overdue += 1;
       if (k.dueSoon) c.dueSoon += 1;
+      if (k.incomplete) c.incomplete += 1;
+      if (k.reminderExtra) c.reminderExtra += 1;
       if (k.status) byStatus[k.status] = (byStatus[k.status] ?? 0) + 1;
     });
     return { ...c, byStatus };
@@ -443,6 +456,7 @@ export default function KaizenList({
     if (assignFilter === "unassigned") return !k.assigned;
     if (assignFilter === "overdue") return k.overdue;
     if (assignFilter === "dueSoon") return k.dueSoon;
+    if (assignFilter === "incomplete") return k.incomplete;
     return k.status === assignFilter;
   };
 
@@ -559,6 +573,9 @@ export default function KaizenList({
             {[
               { key: "overdue", label: `⚠ Quá hạn (${assignCounts.overdue})`, danger: true },
               { key: "dueSoon", label: `Đến hạn trong 7 ngày (${assignCounts.dueSoon})` },
+              ...(assignCounts.incomplete > 0
+                ? [{ key: "incomplete", label: `⚠ Thiếu người/hạn (${assignCounts.incomplete})`, danger: true }]
+                : []),
               { key: "Đang xử lý", label: `Đang xử lý (${assignCounts.byStatus["Đang xử lý"] ?? 0})` },
               { key: "unassigned", label: `Chưa phân công (${assignCounts.unassigned})` },
             ].map((chip) => (
@@ -580,7 +597,7 @@ export default function KaizenList({
                 {chip.label}
               </button>
             ))}
-            {(assignCounts.overdue > 0 || assignCounts.dueSoon > 0) && (
+            {(assignCounts.overdue > 0 || assignCounts.dueSoon > 0 || assignCounts.reminderExtra > 0) && (
               <button
                 type="button"
                 onClick={async () => {
@@ -599,12 +616,12 @@ export default function KaizenList({
                     );
                   }
                 }}
-                title="Sao chép danh sách quá hạn + đến hạn trong 7 ngày (kèm người phụ trách, hạn, link từng mục) để dán vào nhóm chat TTKT"
+                title="Sao chép danh sách quá hạn + đến hạn trong 7 ngày + đã giao nhưng thiếu người/hạn (kèm người phụ trách, hạn, link từng mục) để dán vào nhóm chat TTKT"
                 className="text-[11px] font-semibold px-2.5 py-1 rounded-full border border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300"
               >
                 {reminderCopied
                   ? "✓ Đã sao chép bản nhắc việc"
-                  : `📋 Sao chép bản nhắc việc (${assignCounts.overdue + assignCounts.dueSoon})`}
+                  : `📋 Sao chép bản nhắc việc (${assignCounts.overdue + assignCounts.dueSoon + assignCounts.reminderExtra})`}
               </button>
             )}
             <button
@@ -752,6 +769,7 @@ export default function KaizenList({
           <option value="assigned">Đã phân công ({assignCounts.assigned})</option>
           <option value="overdue">⚠ Quá hạn ({assignCounts.overdue})</option>
           <option value="dueSoon">Đến hạn trong 7 ngày ({assignCounts.dueSoon})</option>
+          <option value="incomplete">⚠ Đã giao nhưng thiếu người/hạn ({assignCounts.incomplete})</option>
           {["Chưa xử lý", "Đang xử lý", "Đã xong", "Tạm dừng"].map((st) => (
             <option key={st} value={st}>
               {st} ({assignCounts.byStatus[st] ?? 0})
@@ -1138,11 +1156,17 @@ export default function KaizenList({
                     : "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300"
                 }`}
               >
-                {assignClass(r).overdue ? "⚠ Quá hạn · " : "Giao việc: "}
+                {assignClass(r).overdue
+                  ? "⚠ Quá hạn · "
+                  : assignClass(r).incomplete
+                    ? "⚠ Thiếu người/hạn · "
+                    : "Giao việc: "}
                 {assignments[r.id]?.owner || "chưa ghi người phụ trách"}
                 {assignments[r.id]?.deadline
                   ? ` · hạn ${assignments[r.id].deadline.split("-").reverse().join("/")}`
-                  : ""}
+                  : assignClass(r).assigned
+                    ? " · chưa ghi hạn"
+                    : ""}
                 {assignments[r.id]?.status ? ` · ${assignments[r.id].status}` : ""}
                 {assignments[r.id]?.note?.trim() ? ` · 📝 ${assignments[r.id].note.trim()}` : ""}
               </p>
