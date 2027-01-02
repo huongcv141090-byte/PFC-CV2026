@@ -4,7 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import type { KaizenRecommendation } from "@/lib/data-server";
 import KaizenAiAnalysis from "./KaizenAiAnalysis";
 import KaizenExport, {
+  KAIZEN_ASSIGNMENT_ID_ALIASES,
   buildKaizenProgressReport,
+  migrateKaizenAssignmentAliases,
   buildKaizenReminder,
   kaizenOwnerKey,
   parseKaizenCsvAssignments,
@@ -88,7 +90,12 @@ export default function KaizenList({
       if (raw) {
         // Bản cũ chưa có trường note (ghi chú/kết quả): bổ sung chuỗi rỗng khi nạp.
         const parsed = JSON.parse(raw) as Record<string, Partial<KaizenAssignment>>;
-        setAssignments(
+        // Đề xuất đổi mã kz- sau đồng bộ Drive (01/01/2027: 9 mục đổi mã hàng
+        // chính/STT đại diện) thì phân công dưới mã cũ không gắn vào thẻ nào nữa
+        // và biến mất lặng lẽ khỏi tiến độ/nhắc việc/CSV — chuyển sang mã mới
+        // ngay khi nạp, chỉ điền trường trống, xung đột thì giữ mã cũ để banner
+        // phân công mồ côi cảnh báo đối chiếu tay.
+        const { next, migrated, conflicts } = migrateKaizenAssignmentAliases(
           Object.fromEntries(
             Object.entries(parsed).map(([id, a]) => [
               id,
@@ -96,6 +103,14 @@ export default function KaizenList({
             ])
           )
         );
+        setAssignments(next);
+        if (migrated > 0 || conflicts > 0)
+          setBackupMsg(
+            `Đã chuyển ${migrated} phân công từ mã đề xuất cũ sang mã mới sau đồng bộ Drive 01/01 (9 đề xuất đổi mã hàng chính/STT đại diện).` +
+              (conflicts > 0
+                ? ` ${conflicts} mục mã cũ ghi khác mã mới nên giữ nguyên để anh đối chiếu ở cảnh báo phân công mồ côi phía trên.`
+                : "")
+          );
       }
       const undoRaw = window.localStorage.getItem("pfc-kaizen-assignments-undo");
       if (undoRaw) {
@@ -221,7 +236,10 @@ export default function KaizenList({
       const statuses = ["", "Chưa xử lý", "Đang xử lý", "Đã xong", "Tạm dừng"];
       const clean: Record<string, KaizenAssignment> = {};
       let skipped = 0;
-      Object.entries(raw).forEach(([id, a]) => {
+      Object.entries(raw).forEach(([rawId, a]) => {
+        // File sao lưu xuất trước 01/01/2027 chứa mã kz- cũ của 9 đề xuất đã đổi
+        // mã — ánh xạ sang mã mới thay vì bỏ qua như mục không khớp.
+        const id = KAIZEN_ASSIGNMENT_ID_ALIASES[rawId] ?? rawId;
         if (!validIds.has(id) || !a || typeof a !== "object") {
           skipped += 1;
           return;
@@ -264,7 +282,10 @@ export default function KaizenList({
     try {
       const parsed = parseKaizenCsvAssignments(
         await file.text(),
-        new Set(recs.map((r) => r.id))
+        // CSV xuất trước 01/01/2027 chứa mã kz- cũ của 9 đề xuất đã đổi mã sau
+        // đồng bộ Drive — nhận cả mã cũ rồi ánh xạ sang mã mới ở dưới, thay vì
+        // bỏ qua lặng lẽ đúng những dòng TTKT đã điền.
+        new Set([...recs.map((r) => r.id), ...Object.keys(KAIZEN_ASSIGNMENT_ID_ALIASES)])
       );
       if (!parsed) {
         setBackupMsg(
@@ -295,7 +316,16 @@ export default function KaizenList({
         return;
       }
       const next = { ...assignments };
-      Object.entries(parsed.updates).forEach(([id, patch]) => {
+      // Ánh xạ mã cũ → mã mới; file chứa cả hai mã của cùng đề xuất thì dòng mã
+      // mới thắng (áp mã cũ trước, mã mới sau).
+      const remapped: Record<string, Partial<KaizenAssignment>> = {};
+      Object.entries(parsed.updates)
+        .sort(([a], [b]) => Number(b in KAIZEN_ASSIGNMENT_ID_ALIASES) - Number(a in KAIZEN_ASSIGNMENT_ID_ALIASES))
+        .forEach(([rawId, patch]) => {
+          const id = KAIZEN_ASSIGNMENT_ID_ALIASES[rawId] ?? rawId;
+          remapped[id] = { ...remapped[id], ...patch };
+        });
+      Object.entries(remapped).forEach(([id, patch]) => {
         const base: KaizenAssignment = assignments[id] ?? {
           owner: "",
           deadline: "",
@@ -567,6 +597,16 @@ export default function KaizenList({
       : 0;
   // Tên người phụ trách đã dùng, để ô điền gợi ý chọn lại đúng cách viết cũ thay vì
   // sinh thêm biến thể (có dấu/không dấu) cho cùng một người.
+  // Phân công mồ côi: đã điền nhưng mã kz- không còn thuộc đề xuất nào trên web
+  // (đề xuất đổi mã/bị loại sau đồng bộ Drive mà không có trong bảng alias).
+  // Phần này không hiện trên thẻ nào, không tính vào tiến độ/bản nhắc việc/CSV —
+  // trước đây chỉ còn nằm trong trình duyệt + file sao lưu mà không ai biết để
+  // gán lại, số sao lưu còn lệch với số đã giao trên thanh tiến độ.
+  const orphanAssignments = assignmentsLoaded
+    ? Object.entries(filledAssignments).filter(
+        ([id]) => !recs.some((r) => r.id === id)
+      )
+    : [];
   const knownOwners = ownerStats
     .filter((o) => o.key !== "__no_owner__")
     .map((o) => o.name)
@@ -579,6 +619,48 @@ export default function KaizenList({
           <option key={name} value={name} />
         ))}
       </datalist>
+      {orphanAssignments.length > 0 && (
+        <div className="mb-5 rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 print:hidden">
+          <p className="text-sm font-bold text-red-700 dark:text-red-300">
+            ⚠ {orphanAssignments.length} phân công mồ côi — đề xuất đã đổi mã/bị loại sau đồng bộ
+            Drive nên phần đã điền không còn gắn vào thẻ nào, không tính vào tiến độ, bản nhắc
+            việc hay CSV xuất ra.
+          </p>
+          <ul className="mt-1.5 space-y-0.5 text-[11px] font-semibold text-red-700 dark:text-red-300">
+            {orphanAssignments.map(([id, a]) => (
+              <li key={id}>
+                {id} · {a.owner.trim() || "chưa ghi người phụ trách"}
+                {a.deadline ? ` · hạn ${a.deadline.split("-").reverse().join("/")}` : " · chưa ghi hạn"}
+                {a.status ? ` · ${a.status}` : ""}
+                {a.note?.trim() ? ` · 📝 ${a.note.trim()}` : ""}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-red-700 dark:text-red-300">
+              Anh gán lại phần này lên thẻ đề xuất tương ứng hiện tại, xong bấm xóa phần mồ côi.
+              Đừng xóa dữ liệu duyệt web trước khi gán lại — file sao lưu vẫn giữ phần này.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const next = { ...assignments };
+                orphanAssignments.forEach(([id]) => delete next[id]);
+                const changed = applyBulkAssignments(next, "lần xóa phân công mồ côi");
+                setBackupMsg(
+                  changed === 0
+                    ? "Không còn phân công mồ côi nào để xóa."
+                    : `Đã xóa ${changed} phân công mồ côi. Xóa nhầm thì bấm Hoàn tác.`
+                );
+              }}
+              className="text-[11px] font-semibold px-2.5 py-1 rounded-full border border-red-300 dark:border-red-800 bg-white dark:bg-slate-900 text-red-700 dark:text-red-300"
+              title="Xóa các phân công không còn gắn vào đề xuất nào (kèm hoàn tác một bước)"
+            >
+              ✕ Xóa {orphanAssignments.length} phân công mồ côi
+            </button>
+          </div>
+        </div>
+      )}
       {assignmentsLoaded && assignCounts.assigned > 0 && (
         <div className="mb-5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 print:hidden">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">

@@ -47,6 +47,57 @@ export function kaizenOwnerKey(owner: string): string {
     .replace(/\s+/g, " ");
 }
 
+// Đồng bộ Drive 01/01/2027 đổi mã hàng chính/STT đại diện của 9 đề xuất (cùng công
+// đoạn, nhãn hàng, công đoạn chính, loại, hạng và điểm — chỉ khác mã đại diện) nên
+// mã kz- của chúng đổi theo. Phân công đã điền dưới mã cũ thành "mồ côi": không gắn
+// vào thẻ nào nữa nên biến mất khỏi tiến độ/bản nhắc việc/CSV mà không ai biết, và
+// CSV xuất trước 01/01 TTKT gửi lại cũng bị bỏ qua đúng 9 dòng đó. Bảng alias này
+// ánh xạ mã cũ → mã mới (đối chiếu từng cặp theo hạng + công đoạn) để chuyển phân
+// công sang thẻ mới và nhận lại file cũ. Lần đổi mã sau này không có trong bảng sẽ
+// được banner phân công mồ côi trên trang cảnh báo thay vì mất lặng lẽ.
+export const KAIZEN_ASSIGNMENT_ID_ALIASES: Record<string, string> = {
+  "kz-549bbd06": "kz-8ffee0f4", // hạng 21 Dán đế
+  "kz-65cad910": "kz-7073f15e", // hạng 26 Ép đế
+  "kz-88e04aa2": "kz-97a6ba11", // hạng 28 Dán gót +quét keo
+  "kz-ecf4ad66": "kz-ae098bca", // hạng 35 Vệ sinh mặt giày,bím đế
+  "kz-2eca7365": "kz-72954b2d", // hạng 64 Ép 2 chiều
+  "kz-615565e0": "kz-075c4876", // hạng 88 Cán cao su + cắt tấm
+  "kz-f403b70d": "kz-dd0f630f", // hạng 91 Bỏ chống ẩm + bỏ giày vào bịch
+  "kz-ca8b911c": "kz-0e8e818c", // hạng 92 Cột đầu bịch + dán tem lên bịch
+  "kz-c94c67e1": "kz-f0ac2db7", // hạng 163 Kiểm ,ghi đơn
+};
+
+// Chuyển phân công dưới mã cũ sang mã mới: chỉ điền vào trường còn trống của thẻ
+// mới (không ghi đè phần người giao đã điền lại sau khi đổi mã); trường nào hai mã
+// ghi khác nhau thì giữ nguyên mã cũ làm phân công mồ côi để người giao tự đối
+// chiếu qua banner cảnh báo, không tự ý chọn một bản.
+export function migrateKaizenAssignmentAliases(
+  assignments: Record<string, KaizenAssignment>,
+): { next: Record<string, KaizenAssignment>; migrated: number; conflicts: number } {
+  const next = { ...assignments };
+  let migrated = 0;
+  let conflicts = 0;
+  Object.entries(KAIZEN_ASSIGNMENT_ID_ALIASES).forEach(([oldId, newId]) => {
+    const old = next[oldId];
+    if (!old || !(old.owner.trim() || old.deadline || old.status || old.note.trim())) return;
+    const cur: KaizenAssignment = next[newId] ?? { owner: "", deadline: "", status: "", note: "" };
+    const fields = ["owner", "deadline", "status", "note"] as const;
+    if (fields.some((f) => old[f].trim() && cur[f].trim() && old[f].trim() !== cur[f].trim())) {
+      conflicts += 1;
+      return;
+    }
+    next[newId] = {
+      owner: cur.owner.trim() ? cur.owner : old.owner,
+      deadline: cur.deadline || old.deadline,
+      status: cur.status || old.status,
+      note: cur.note.trim() ? cur.note : old.note,
+    };
+    delete next[oldId];
+    migrated += 1;
+  });
+  return { next, migrated, conflicts };
+}
+
 export function preferredKaizenOwnerName(current: string, candidate: string): string {
   const clean = candidate.trim().replace(/\s+/g, " ");
   if (!current) return clean;
